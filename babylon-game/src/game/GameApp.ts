@@ -5,6 +5,7 @@ import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
 import type { ItineraryStop, NepalRoute } from '../data/nepalRoutes';
 import { MissionSystem } from '../gameplay/MissionSystem';
 import { PlayerController } from '../player/PlayerController';
+import { PlayerDataService } from '../services/PlayerDataService';
 import { LiveNavigationMap } from '../ui/LiveNavigationMap';
 import { MainMenu } from '../ui/MainMenu';
 import { MobileControls } from '../ui/MobileControls';
@@ -31,6 +32,7 @@ export class GameApp {
   private roadCorridor!: RealRoadCorridor;
   private traffic!: TrafficSystem;
   private busMusic = new BusMusicPlayer();
+  private cloudData = new PlayerDataService();
   private player!: PlayerController;
   private bike!: MotorcycleController;
   private bus!: BusController;
@@ -92,9 +94,72 @@ export class GameApp {
     this.menu.setRendererInfo(label);
 
     this.bindVehicleShortcuts();
+    this.bindSupabaseAuthUI();
     window.addEventListener('resize', () => this.engine.resize());
 
     this.engine.runRenderLoop(() => this.tick());
+  }
+
+  private bindSupabaseAuthUI(): void {
+    const panel = document.getElementById('account-panel')!;
+    const statusEl = document.getElementById('sb-status')!;
+    const formEl = document.getElementById('sb-auth-form')!;
+    const signedEl = document.getElementById('sb-signed-in')!;
+    const userLbl = document.getElementById('sb-user-lbl')!;
+    const emailEl = document.getElementById('sb-email') as HTMLInputElement;
+    const passEl = document.getElementById('sb-pass') as HTMLInputElement;
+
+    document.getElementById('btn-account-toggle')!.addEventListener('click', () => {
+      panel.classList.toggle('hidden');
+    });
+
+    const refreshStatus = (msg?: string) => {
+      if (!this.cloudData.isConfigured()) {
+        statusEl.textContent = 'Supabase: Paste VITE_SUPABASE_ANON_KEY in babylon-game/.env';
+        formEl.classList.add('hidden');
+        signedEl.classList.add('hidden');
+        return;
+      }
+      if (this.cloudData.isSignedIn()) {
+        statusEl.textContent = msg ?? 'Supabase Connected · Cloud Save Active';
+        userLbl.textContent = this.cloudData.getEmail() ?? 'Signed In';
+        formEl.classList.add('hidden');
+        signedEl.classList.remove('hidden');
+      } else {
+        statusEl.textContent = msg ?? 'Supabase Ready · Sign in to save XP, NPR & Trips';
+        formEl.classList.remove('hidden');
+        signedEl.classList.add('hidden');
+      }
+    };
+
+    const applyProfile = (profile: { level: number; xp: number; npr_balance: number } | null | undefined) => {
+      if (!profile) return;
+      this.missions.level = profile.level;
+      this.missions.xp = profile.xp;
+      this.missions.npr = profile.npr_balance;
+    };
+
+    void this.cloudData.restoreSession().then((profile) => {
+      applyProfile(profile);
+      refreshStatus();
+    });
+
+    document.getElementById('btn-sb-signin')!.addEventListener('click', async () => {
+      const res = await this.cloudData.signIn(emailEl.value.trim(), passEl.value);
+      applyProfile(res.profile);
+      refreshStatus(res.message);
+    });
+
+    document.getElementById('btn-sb-signup')!.addEventListener('click', async () => {
+      const res = await this.cloudData.signUp(emailEl.value.trim(), passEl.value, emailEl.value.split('@')[0] || 'Trekker');
+      applyProfile(res.profile);
+      refreshStatus(res.message);
+    });
+
+    document.getElementById('btn-sb-signout')!.addEventListener('click', async () => {
+      await this.cloudData.signOut();
+      refreshStatus('Signed out · Playing as Guest');
+    });
   }
 
   private bindVehicleShortcuts(): void {
@@ -399,6 +464,15 @@ export class GameApp {
           this.destinationReached = true;
           this.missions.npr += 1500;
           this.missions.xp += 350;
+          const vehType = this.bus.isMounted() ? 'bus' : this.bike.isMounted() ? 'bike' : 'trek';
+          void this.cloudData.logCompletedTrip(
+            this.activeStartStop.name,
+            this.activeDestStop.name,
+            vehType,
+            350,
+            1500,
+          );
+          void this.cloudData.saveProgress(this.missions.level, this.missions.xp, this.missions.npr, this.activeDestStop.name);
           const msg = this.bus.isMounted()
             ? `Conductor: "Welcome to ${this.activeDestStop.name}! Please collect your bags from the roof rack!" (+350 XP, +NPR 1,500)`
             : `DESTINATION REACHED: ${this.activeDestStop.name}! (+350 XP, +NPR 1,500) · Press [M] for next leg!`;

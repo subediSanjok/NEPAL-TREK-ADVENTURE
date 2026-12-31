@@ -17,7 +17,23 @@
         <div class="menu-actions">
           <button id="btn-play" class="btn-primary">PLAY — ENTER HIMALAYAN VALLEY</button>
           <button id="btn-open-map-menu" class="btn-secondary">NEPAL MAP &amp; FULL ITINERARY [M]</button>
+          <button id="btn-account-toggle" class="btn-secondary">CLOUD SAVE (SUPABASE)</button>
           <button id="btn-controls" class="btn-secondary">CONTROLS &amp; EXPLORATION GUIDE</button>
+        </div>
+        <div id="account-panel" class="controls-box hidden">
+          <div id="sb-status" style="color:var(--gold);font-weight:700;margin-bottom:6px;">Supabase: Checking config...</div>
+          <div id="sb-auth-form" class="sb-form">
+            <input id="sb-email" type="email" placeholder="Email" />
+            <input id="sb-pass" type="password" placeholder="Password (min 6 chars)" />
+            <div style="display:flex;gap:6px;">
+              <button id="btn-sb-signin" class="btn-mini" style="flex:1;">Sign In</button>
+              <button id="btn-sb-signup" class="btn-mini" style="flex:1;">Sign Up</button>
+            </div>
+          </div>
+          <div id="sb-signed-in" class="hidden" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span id="sb-user-lbl"></span>
+            <button id="btn-sb-signout" class="btn-mini">Sign Out</button>
+          </div>
         </div>
         <div id="controls-panel" class="controls-box hidden">
           <p><strong>Move / Ride:</strong> WASD or Arrow Keys · <strong>Sprint:</strong> Shift · <strong>Jump:</strong> Space</p>
