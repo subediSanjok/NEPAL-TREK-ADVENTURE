@@ -66,9 +66,19 @@ export class PostgresCatalog implements CatalogProvider {
     }
 
     try {
-      const missionsRes = await this.pool.query(
-        'select id, title, reward_xp, reward_npr, target_x, target_z, radius, requires_mounted from missions where enabled = true order by sort_order, id',
-      );
+      // The `client` column (web / unity) is added by sql/003_unity_client_missions.sql.
+      const loadMissions = (withClient: boolean) =>
+        this.pool.query(
+          'select id, title, reward_xp, reward_npr, target_x, target_z, radius, requires_mounted' +
+            (withClient ? ', client' : '') +
+            ' from missions where enabled = true order by sort_order, id',
+        );
+      let missionsRes;
+      try {
+        missionsRes = await loadMissions(true);
+      } catch {
+        missionsRes = await loadMissions(false);
+      }
       if (missionsRes.rows.length > 0) {
         const missions: Record<string, MissionDef> = {};
         for (const r of missionsRes.rows) {
@@ -82,6 +92,7 @@ export class PostgresCatalog implements CatalogProvider {
             target: hasTarget ? { x: Number(r.target_x), z: Number(r.target_z) } : null,
             radius: Number(r.radius),
             requiresMounted: Boolean(r.requires_mounted),
+            client: r.client ? String(r.client) : 'web',
           };
         }
         catalog.missions = missions;

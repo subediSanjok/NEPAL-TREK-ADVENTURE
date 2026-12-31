@@ -91,14 +91,16 @@ export function createApp(deps: AppDeps): express.Express {
   });
 
   // Public: the game reads its own UI theme, places, missions and rewards from here.
-  app.get('/api/v1/game-config', async (_req, res, next) => {
+  app.get('/api/v1/game-config', async (req, res, next) => {
     try {
       const catalog = await catalogProvider.load();
+      // ?client=unity returns the missions for the Unity game. The default is the web game.
+      const client = typeof req.query.client === 'string' && req.query.client.trim() ? req.query.client.trim() : 'web';
       res.json({
         catalog: {
           ui: catalog.ui,
           places: Object.values(catalog.places),
-          missions: Object.values(catalog.missions),
+          missions: Object.values(catalog.missions).filter((m) => (m.client ?? 'web') === client),
           trip: catalog.trip,
           vehicles: catalog.vehicles,
         },

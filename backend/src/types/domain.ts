@@ -65,6 +65,8 @@ export interface MissionDef {
   target: { x: number; z: number } | null;
   radius: number;
   requiresMounted: boolean;
+  /** Which game shows this mission: 'web' (default) or 'unity'. */
+  client?: string;
 }
 
 export interface TripConfig {

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using NepalTrek.Character;
 using NepalTrek.Core;
 using NepalTrek.Gameplay;
@@ -23,23 +24,30 @@ namespace NepalTrek.UI.Screens
     ///   Bottom-right  : vehicle card (speed, gear, fuel) when riding
     ///   Center        : interaction prompt and toast message
     ///
-    /// It replaces AdventureGameplayHud when you want the PUBG look. The public API
-    /// (Initialize, SetActiveMotorcycle, ShowToast, TogglePause, ToggleInventory,
-    /// IsPaused, IsAnyMenuOpen) matches so the HUD can be swapped in one line in
-    /// Stage1WorldBootstrap.cs:
-    ///   _hud = hudGo.AddComponent&lt;PubgStyleHud&gt;();
+    /// Colours and labels come from the server game-config (GET /api/v1/game-config).
+    /// Call ApplyUiConfig() with the catalog `ui` object to re-skin the HUD without a new build.
+    ///
+    /// When a NepalBackendClient is given, the HUD also shows an account overlay for
+    /// sign in / sign up / sign out. Stage1WorldBootstrap.cs wires all of this.
     /// </summary>
     public class PubgStyleHud : MonoBehaviour
     {
-        // PUBG-like palette. Change these to re-skin the HUD.
-        private static readonly Color Panel = new Color(0.045f, 0.055f, 0.065f, 0.78f);
-        private static readonly Color PanelStrong = new Color(0.03f, 0.04f, 0.05f, 0.9f);
-        private static readonly Color Accent = new Color(0.95f, 0.66f, 0.0f, 1f);
-        private static readonly Color AccentText = new Color(0.06f, 0.07f, 0.08f, 1f);
-        private static readonly Color TextMain = new Color(0.96f, 0.96f, 0.96f, 1f);
-        private static readonly Color TextMuted = new Color(0.66f, 0.69f, 0.72f, 1f);
-        private static readonly Color Danger = new Color(0.84f, 0.27f, 0.25f, 1f);
-        private static readonly Color Success = new Color(0.37f, 0.77f, 0.42f, 1f);
+        // PUBG-like palette. ApplyUiConfig() replaces these from the server game-config.
+        private Color _panel = new Color(0.045f, 0.055f, 0.065f, 0.78f);
+        private Color _panelStrong = new Color(0.03f, 0.04f, 0.05f, 0.9f);
+        private Color _accent = new Color(0.95f, 0.66f, 0.0f, 1f);
+        private Color _accentText = new Color(0.06f, 0.07f, 0.08f, 1f);
+        private Color _textMain = new Color(0.96f, 0.96f, 0.96f, 1f);
+        private Color _textMuted = new Color(0.66f, 0.69f, 0.72f, 1f);
+        private Color _danger = new Color(0.84f, 0.27f, 0.25f, 1f);
+        private Color _success = new Color(0.37f, 0.77f, 0.42f, 1f);
+        private static readonly Color HydrationBlue = new Color(0.28f, 0.70f, 0.96f, 1f);
+        private static readonly Color EnergyAmber = new Color(0.96f, 0.66f, 0.22f, 1f);
+
+        // Labels from the server game-config.
+        private string _title = "NEPAL TREK ADVENTURE";
+        private string _tagline = "Explore Nepal. Ride the Himalayas. Trek Together.";
+        private string _playLabel = "RESUME";
 
         private TrekkerController _trekker;
         private HimalayanTerrainGenerator _terrain;
@@ -52,6 +60,10 @@ namespace NepalTrek.UI.Screens
         private VoiceChatManager _voice;
         private RegionalInstanceManager _network;
         private MotorcycleController _activeBike;
+        private NepalBackendClient _backend;
+
+        private RectTransform _root;
+        private Texture2D _miniMapTexture;
 
         private Text _profileText;
         private Text _moneyText;
@@ -76,13 +88,30 @@ namespace NepalTrek.UI.Screens
         private Image _vehicleFuelBar;
 
         private GameObject _pauseOverlay;
+        private Text _pauseTitle;
+        private Text _pauseSubtitle;
+        private Text _resumeLabel;
         private GameObject _inventoryOverlay;
         private Text _inventoryBody;
         private bool _isPaused;
         private bool _isInventoryOpen;
 
+        private GameObject _accountOverlay;
+        private GameObject _signedOutGroup;
+        private GameObject _signedInGroup;
+        private InputField _emailInput;
+        private InputField _passwordInput;
+        private Text _accountTitle;
+        private Text _accountTagline;
+        private Text _accountUserText;
+        private Text _accountStatus;
+        private Text _accountCloseLabel;
+        private bool _accountOpen;
+        private bool _accountFromPause;
+
         public bool IsPaused => _isPaused;
-        public bool IsAnyMenuOpen => _isPaused || _isInventoryOpen;
+        public bool IsAnyMenuOpen => _isPaused || _isInventoryOpen || _accountOpen;
+        public bool IsAccountOpen => _accountOpen;
 
         public void Initialize(
             TrekkerController trekker,
@@ -94,7 +123,8 @@ namespace NepalTrek.UI.Screens
             MissionAndProgressionSystem missions,
             DynamicWeatherSystem weather,
             VoiceChatManager voice = null,
-            RegionalInstanceManager network = null)
+            RegionalInstanceManager network = null,
+            NepalBackendClient backend = null)
         {
             _trekker = trekker;
             _terrain = terrain;
@@ -106,6 +136,7 @@ namespace NepalTrek.UI.Screens
             _weather = weather;
             _voice = voice;
             _network = network;
+            SetBackend(backend);
 
             BuildHud();
 
@@ -114,6 +145,46 @@ namespace NepalTrek.UI.Screens
                 _inventory.OnInventoryChanged += RefreshInventory;
                 RefreshInventory();
             }
+        }
+
+        /// <summary>Connects the HUD account overlay to the backend server.</summary>
+        public void SetBackend(NepalBackendClient backend)
+        {
+            if (_backend != null)
+            {
+                _backend.OnSignedIn -= HandleBackendSignedIn;
+                _backend.OnSignedOut -= HandleBackendSignedOut;
+            }
+            _backend = backend;
+            if (_backend != null)
+            {
+                _backend.OnSignedIn += HandleBackendSignedIn;
+                _backend.OnSignedOut += HandleBackendSignedOut;
+            }
+        }
+
+        /// <summary>
+        /// Applies colours and labels from the server game-config (`ui` object).
+        /// The HUD is rebuilt with the new style.
+        /// </summary>
+        public void ApplyUiConfig(UiThemeConfig ui)
+        {
+            if (ui == null) return;
+
+            if (!string.IsNullOrWhiteSpace(ui.title)) _title = ui.title.Trim();
+            if (!string.IsNullOrWhiteSpace(ui.tagline)) _tagline = ui.tagline.Trim();
+            if (!string.IsNullOrWhiteSpace(ui.playLabel)) _playLabel = ui.playLabel.Trim();
+
+            _accent = ParseColor(ui.accent, _accent);
+            _accentText = ParseColor(ui.accentText, _accentText);
+            _panel = ParseColor(ui.panel, _panel);
+            _panelStrong = new Color(_panel.r, _panel.g, _panel.b, Mathf.Clamp01(Mathf.Max(_panel.a, 0.9f)));
+            _textMain = ParseColor(ui.text, _textMain);
+            _textMuted = ParseColor(ui.textMuted, _textMuted);
+            _danger = ParseColor(ui.danger, _danger);
+            _success = ParseColor(ui.success, _success);
+
+            RebuildHud();
         }
 
         public void SetActiveMotorcycle(MotorcycleController bike)
@@ -130,17 +201,25 @@ namespace NepalTrek.UI.Screens
             _toastTimer = duration;
         }
 
+        /// <summary>Opens the account overlay so the player can sign in or play offline.</summary>
+        public void ShowSignIn()
+        {
+            OpenAccount(false);
+        }
+
         public void TogglePause()
         {
+            if (_accountOpen) return;
             if (_isInventoryOpen) ToggleInventory();
             _isPaused = !_isPaused;
             if (_pauseOverlay != null) _pauseOverlay.SetActive(_isPaused);
+            if (_isPaused) RefreshPauseTexts();
             SyncCursorAndMovement();
         }
 
         public void ToggleInventory()
         {
-            if (_isPaused) return;
+            if (_isPaused || _accountOpen) return;
             _isInventoryOpen = !_isInventoryOpen;
             if (_inventoryOverlay != null) _inventoryOverlay.SetActive(_isInventoryOpen);
             if (_isInventoryOpen) RefreshInventory();
@@ -154,6 +233,120 @@ namespace NepalTrek.UI.Screens
             Cursor.visible = open;
             if (_trekker != null) _trekker.SetMovementLocked(open);
         }
+
+        // ---------- account overlay ----------
+
+        private void OpenAccount(bool fromPause)
+        {
+            if (_accountOverlay == null) return;
+            _accountFromPause = fromPause;
+            _accountOpen = true;
+            RefreshAccountState();
+            SetAccountStatus(string.Empty, false);
+            _accountOverlay.transform.SetAsLastSibling();
+            _accountOverlay.SetActive(true);
+            SyncCursorAndMovement();
+        }
+
+        private void CloseAccount()
+        {
+            _accountOpen = false;
+            _accountFromPause = false;
+            if (_accountOverlay != null) _accountOverlay.SetActive(false);
+            SyncCursorAndMovement();
+        }
+
+        private void RefreshAccountState()
+        {
+            bool signedIn = _backend != null && _backend.IsSignedIn;
+            if (_signedOutGroup != null) _signedOutGroup.SetActive(!signedIn);
+            if (_signedInGroup != null) _signedInGroup.SetActive(signedIn);
+            if (_accountCloseLabel != null) _accountCloseLabel.text = signedIn ? "CLOSE" : "PLAY OFFLINE";
+            if (_accountUserText != null)
+            {
+                string name = _backend != null && _backend.User != null && !string.IsNullOrEmpty(_backend.User.username)
+                    ? _backend.User.username
+                    : (GameManager.Instance != null ? GameManager.Instance.PlayerDisplayName : "Trekker");
+                _accountUserText.text = "Signed in as " + name;
+            }
+            RefreshPauseTexts();
+        }
+
+        private void RefreshPauseTexts()
+        {
+            if (_pauseTitle != null) _pauseTitle.text = _title;
+            if (_pauseSubtitle != null) _pauseSubtitle.text = _tagline;
+            if (_resumeLabel != null) _resumeLabel.text = _playLabel;
+        }
+
+        private void SetAccountStatus(string message, bool ok)
+        {
+            if (_accountStatus == null) return;
+            _accountStatus.text = message ?? string.Empty;
+            _accountStatus.color = ok ? _success : _danger;
+        }
+
+        private void SubmitAuth(bool signUp)
+        {
+            if (_backend == null)
+            {
+                SetAccountStatus("No backend is set in this scene.", false);
+                return;
+            }
+            string email = _emailInput != null ? _emailInput.text.Trim() : string.Empty;
+            string password = _passwordInput != null ? _passwordInput.text : string.Empty;
+            if (email.Length < 3 || password.Length < 6)
+            {
+                SetAccountStatus("Enter your email and a password with 6 or more characters.", false);
+                return;
+            }
+
+            SetAccountStatus(signUp ? "Creating account..." : "Signing in...", true);
+            Action<bool, string> done = (ok, message) =>
+            {
+                if (this == null) return;
+                SetAccountStatus(message, ok);
+                if (!ok) return;
+                if (_passwordInput != null) _passwordInput.text = string.Empty;
+                RefreshAccountState();
+                if (!_accountFromPause) CloseAccount();
+            };
+
+            if (signUp)
+            {
+                string username = email.Contains("@") ? email.Substring(0, email.IndexOf('@')) : email;
+                _backend.SignUp(email, password, username, done);
+            }
+            else
+            {
+                _backend.SignIn(email, password, done);
+            }
+        }
+
+        private void SubmitSignOut()
+        {
+            if (_backend == null) return;
+            SetAccountStatus("Signing out...", true);
+            _backend.SignOut((ok, message) =>
+            {
+                if (this == null) return;
+                SetAccountStatus(message, ok);
+                RefreshAccountState();
+            });
+        }
+
+        private void HandleBackendSignedIn(BackendUser user, BackendProfile profile)
+        {
+            RefreshAccountState();
+            if (_accountOpen && !_accountFromPause) CloseAccount();
+        }
+
+        private void HandleBackendSignedOut()
+        {
+            RefreshAccountState();
+        }
+
+        // ---------- per-frame ----------
 
         private void Update()
         {
@@ -260,9 +453,29 @@ namespace NepalTrek.UI.Screens
         private void OnDestroy()
         {
             if (_inventory != null) _inventory.OnInventoryChanged -= RefreshInventory;
+            SetBackend(null);
+            if (_miniMapTexture != null) Destroy(_miniMapTexture);
         }
 
         // ---------- layout ----------
+
+        private void RebuildHud()
+        {
+            bool accountWasOpen = _accountOpen;
+            bool accountFromPause = _accountFromPause;
+
+            if (_root != null) Destroy(_root.gameObject);
+            _root = null;
+            _isPaused = false;
+            _isInventoryOpen = false;
+            _accountOpen = false;
+            _accountFromPause = false;
+
+            BuildHud();
+
+            if (_activeBike != null && _vehiclePanel != null) _vehiclePanel.SetActive(true);
+            if (accountWasOpen) OpenAccount(accountFromPause);
+        }
 
         private RectTransform BuildRoot()
         {
@@ -280,63 +493,66 @@ namespace NepalTrek.UI.Screens
 
         private void BuildHud()
         {
-            RectTransform root = BuildRoot();
+            _root = BuildRoot();
+            RectTransform root = _root;
 
             // TOP-LEFT: player card
-            RectTransform topLeft = Panel("PlayerCard", root, Panel);
+            RectTransform topLeft = Panel("PlayerCard", root, _panel);
             Anchor(topLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -24f), new Vector2(330f, 96f));
             // Accent bar on the left edge
-            RectTransform edge = Panel("Edge", topLeft, Accent);
+            RectTransform edge = Panel("Edge", topLeft, _accent);
             edge.anchorMin = new Vector2(0f, 0f);
             edge.anchorMax = new Vector2(0f, 1f);
             edge.pivot = new Vector2(0f, 0.5f);
             edge.sizeDelta = new Vector2(4f, 0f);
             edge.anchoredPosition = Vector2.zero;
 
-            Text lvlBadge = Label("LevelBadge", topLeft, "LVL 1", 18, FontStyle.Bold, AccentText, TextAnchor.MiddleCenter);
+            Text lvlBadge = Label("LevelBadge", topLeft, "LVL 1", 18, FontStyle.Bold, _accentText, TextAnchor.MiddleCenter);
             Place(lvlBadge.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(78f, 26f));
-            RectTransform badgeBg = Panel("LevelBadgeBg", topLeft, Accent);
+            RectTransform badgeBg = Panel("LevelBadgeBg", topLeft, _accent);
             Place(badgeBg, new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(78f, 26f));
             badgeBg.SetAsFirstSibling();
             lvlBadge.rectTransform.SetAsLastSibling();
 
-            _profileText = Label("Profile", topLeft, "TREKKER  ·  LVL 1", 16, FontStyle.Bold, TextMain, TextAnchor.MiddleLeft);
+            _profileText = Label("Profile", topLeft, "TREKKER  ·  LVL 1", 16, FontStyle.Bold, _textMain, TextAnchor.MiddleLeft);
             Place(_profileText.rectTransform, new Vector2(0f, 1f), new Vector2(106f, -14f), new Vector2(216f, 26f));
 
-            _moneyText = Label("Money", topLeft, "NPR 2,500", 15, FontStyle.Bold, Accent, TextAnchor.MiddleLeft);
+            _moneyText = Label("Money", topLeft, "NPR 2,500", 15, FontStyle.Bold, _accent, TextAnchor.MiddleLeft);
             Place(_moneyText.rectTransform, new Vector2(0f, 1f), new Vector2(106f, -40f), new Vector2(216f, 22f));
 
-            _staminaTopBar = Bar("StaminaBar", topLeft, new Vector2(18f, -72f), new Vector2(296f, 6f), Success);
+            _staminaTopBar = Bar("StaminaBar", topLeft, new Vector2(18f, -72f), new Vector2(296f, 6f), _success);
 
             // TOP-CENTER: compass + objective
-            RectTransform compass = Panel("Compass", root, PanelStrong);
+            RectTransform compass = Panel("Compass", root, _panelStrong);
             Anchor(compass, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(520f, 66f));
-            _compassText = Label("CompassText", compass, "N  000°", 22, FontStyle.Bold, Accent, TextAnchor.MiddleCenter);
+            _compassText = Label("CompassText", compass, "N  000°", 22, FontStyle.Bold, _accent, TextAnchor.MiddleCenter);
             Stretch(_compassText.rectTransform);
 
-            RectTransform objective = Panel("Objective", root, Panel);
+            RectTransform objective = Panel("Objective", root, _panel);
             Anchor(objective, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(520f, 64f));
-            RectTransform objTop = Panel("ObjTopLine", objective, Accent);
+            RectTransform objTop = Panel("ObjTopLine", objective, _accent);
             objTop.anchorMin = new Vector2(0f, 1f);
             objTop.anchorMax = new Vector2(1f, 1f);
             objTop.pivot = new Vector2(0.5f, 1f);
             objTop.sizeDelta = new Vector2(0f, 3f);
             objTop.anchoredPosition = Vector2.zero;
 
-            _objectiveTitle = Label("ObjTitle", objective, "CURRENT ADVENTURE", 17, FontStyle.Bold, TextMain, TextAnchor.MiddleCenter);
+            _objectiveTitle = Label("ObjTitle", objective, "CURRENT ADVENTURE", 17, FontStyle.Bold, _textMain, TextAnchor.MiddleCenter);
             Place(_objectiveTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(496f, 26f));
-            _objectiveDist = Label("ObjDist", objective, "0 m", 14, FontStyle.Bold, Accent, TextAnchor.MiddleCenter);
+            _objectiveDist = Label("ObjDist", objective, "0 m", 14, FontStyle.Bold, _accent, TextAnchor.MiddleCenter);
             Place(_objectiveDist.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(496f, 22f));
 
             // TOP-RIGHT: square mini-map + corner marks
-            RectTransform miniFrame = Panel("MiniMapFrame", root, PanelStrong);
+            RectTransform miniFrame = Panel("MiniMapFrame", root, _panelStrong);
             Anchor(miniFrame, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -24f), new Vector2(180f, 180f));
             AddCornerMarks(miniFrame);
 
             var mapGo = new GameObject("MiniMapTexture");
             mapGo.transform.SetParent(miniFrame, false);
             var raw = mapGo.AddComponent<RawImage>();
-            raw.texture = GenerateMiniMapTexture();
+            if (_miniMapTexture != null) Destroy(_miniMapTexture);
+            _miniMapTexture = GenerateMiniMapTexture();
+            raw.texture = _miniMapTexture;
             RectTransform mrt = raw.rectTransform;
             mrt.anchorMin = Vector2.zero;
             mrt.anchorMax = Vector2.one;
@@ -346,7 +562,7 @@ namespace NepalTrek.UI.Screens
             var arrowGo = new GameObject("PlayerArrow");
             arrowGo.transform.SetParent(miniFrame, false);
             var arrowImg = arrowGo.AddComponent<Image>();
-            arrowImg.color = Accent;
+            arrowImg.color = _accent;
             _minimapPlayerArrow = arrowImg.rectTransform;
             _minimapPlayerArrow.anchorMin = new Vector2(0.5f, 0.5f);
             _minimapPlayerArrow.anchorMax = new Vector2(0.5f, 0.5f);
@@ -354,65 +570,108 @@ namespace NepalTrek.UI.Screens
             _minimapPlayerArrow.sizeDelta = new Vector2(12f, 16f);
 
             // BOTTOM-CENTER: PUBG-style health + boost bars
-            RectTransform vitals = Panel("VitalsBar", root, Panel);
+            RectTransform vitals = Panel("VitalsBar", root, _panel);
             Anchor(vitals, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 26f), new Vector2(520f, 62f));
-            _boostBar = Bar("BoostBar", vitals, new Vector2(14f, -10f), new Vector2(492f, 5f), Accent);
-            _healthBar = Bar("HealthBar", vitals, new Vector2(14f, -20f), new Vector2(492f, 14f), TextMain);
-            _hydrationBar = Bar("HydrationBar", vitals, new Vector2(14f, -40f), new Vector2(242f, 6f), new Color(0.28f, 0.70f, 0.96f, 1f));
-            _energyBar = Bar("EnergyBar", vitals, new Vector2(264f, -40f), new Vector2(242f, 6f), new Color(0.96f, 0.66f, 0.22f, 1f));
+            _boostBar = Bar("BoostBar", vitals, new Vector2(14f, -10f), new Vector2(492f, 5f), _accent);
+            _healthBar = Bar("HealthBar", vitals, new Vector2(14f, -20f), new Vector2(492f, 14f), _textMain);
+            _hydrationBar = Bar("HydrationBar", vitals, new Vector2(14f, -40f), new Vector2(242f, 6f), HydrationBlue);
+            _energyBar = Bar("EnergyBar", vitals, new Vector2(264f, -40f), new Vector2(242f, 6f), EnergyAmber);
 
             // BOTTOM-RIGHT: vehicle card
-            RectTransform vehicle = Panel("VehicleCard", root, Panel);
+            RectTransform vehicle = Panel("VehicleCard", root, _panel);
             Anchor(vehicle, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 24f), new Vector2(280f, 130f));
             _vehiclePanel = vehicle.gameObject;
-            _vehicleGearText = Label("VehicleGear", vehicle, "HIMALAYAN 450  ·  GEAR N", 13, FontStyle.Bold, TextMuted, TextAnchor.MiddleLeft);
+            _vehicleGearText = Label("VehicleGear", vehicle, "HIMALAYAN 450  ·  GEAR N", 13, FontStyle.Bold, _textMuted, TextAnchor.MiddleLeft);
             Place(_vehicleGearText.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -10f), new Vector2(250f, 20f));
-            _vehicleSpeedText = Label("VehicleSpeed", vehicle, "0", 54, FontStyle.Bold, TextMain, TextAnchor.MiddleLeft);
+            _vehicleSpeedText = Label("VehicleSpeed", vehicle, "0", 54, FontStyle.Bold, _textMain, TextAnchor.MiddleLeft);
             Place(_vehicleSpeedText.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -30f), new Vector2(130f, 58f));
-            Text unit = Label("VehicleUnit", vehicle, "km/h", 15, FontStyle.Bold, TextMuted, TextAnchor.LowerLeft);
+            Text unit = Label("VehicleUnit", vehicle, "km/h", 15, FontStyle.Bold, _textMuted, TextAnchor.LowerLeft);
             Place(unit.rectTransform, new Vector2(0f, 1f), new Vector2(140f, -68f), new Vector2(80f, 24f));
-            _vehicleFuelBar = Bar("VehicleFuel", vehicle, new Vector2(16f, 14f), new Vector2(248f, 6f), Accent);
+            _vehicleFuelBar = Bar("VehicleFuel", vehicle, new Vector2(16f, 14f), new Vector2(248f, 6f), _accent);
             _vehiclePanel.SetActive(false);
 
             // CENTER: prompt (key box + text) and toast
-            RectTransform prompt = Panel("Prompt", root, PanelStrong);
+            RectTransform prompt = Panel("Prompt", root, _panelStrong);
             Anchor(_promptRoot = prompt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -176f), new Vector2(430f, 46f));
-            RectTransform keyBg = Panel("PromptKeyBg", prompt, Accent);
+            RectTransform keyBg = Panel("PromptKeyBg", prompt, _accent);
             Place(keyBg, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(34f, 30f));
             keyBg.pivot = new Vector2(0f, 0.5f);
-            _promptKeyText = Label("PromptKey", prompt, "E", 18, FontStyle.Bold, AccentText, TextAnchor.MiddleCenter);
+            _promptKeyText = Label("PromptKey", prompt, "E", 18, FontStyle.Bold, _accentText, TextAnchor.MiddleCenter);
             Place(_promptKeyText.rectTransform, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(34f, 30f));
             _promptKeyText.rectTransform.pivot = new Vector2(0f, 0.5f);
-            _promptText = Label("PromptText", prompt, "", 18, FontStyle.Bold, TextMain, TextAnchor.MiddleLeft);
+            _promptText = Label("PromptText", prompt, "", 18, FontStyle.Bold, _textMain, TextAnchor.MiddleLeft);
             Place(_promptText.rectTransform, new Vector2(0f, 0.5f), new Vector2(56f, 0f), new Vector2(362f, 34f));
             _promptText.rectTransform.pivot = new Vector2(0f, 0.5f);
             prompt.gameObject.SetActive(false);
 
-            RectTransform toast = Panel("Toast", root, PanelStrong);
+            RectTransform toast = Panel("Toast", root, _panelStrong);
             Anchor(toast, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 250f), new Vector2(900f, 48f));
-            _toastText = Label("ToastText", toast, "", 20, FontStyle.Bold, TextMain, TextAnchor.MiddleCenter);
+            _toastText = Label("ToastText", toast, "", 20, FontStyle.Bold, _textMain, TextAnchor.MiddleCenter);
             Stretch(_toastText.rectTransform);
             toast.gameObject.SetActive(false);
 
             BuildInventoryOverlay(root);
+            BuildAccountOverlay(root);
             BuildPauseOverlay(root);
         }
 
         private void BuildInventoryOverlay(RectTransform parent)
         {
-            RectTransform panel = Panel("InventoryOverlay", parent, PanelStrong);
+            RectTransform panel = Panel("InventoryOverlay", parent, _panelStrong);
             Anchor(panel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(640f, 440f));
             _inventoryOverlay = panel.gameObject;
 
-            Text title = Label("Title", panel, "TREKKING BACKPACK", 26, FontStyle.Bold, Accent, TextAnchor.MiddleCenter);
+            Text title = Label("Title", panel, "TREKKING BACKPACK", 26, FontStyle.Bold, _accent, TextAnchor.MiddleCenter);
             Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(580f, 40f));
 
-            _inventoryBody = Label("Body", panel, "", 18, FontStyle.Normal, TextMain, TextAnchor.UpperLeft);
+            _inventoryBody = Label("Body", panel, "", 18, FontStyle.Normal, _textMain, TextAnchor.UpperLeft);
             Place(_inventoryBody.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -70f), new Vector2(560f, 270f));
 
-            Button close = CreateButton("CloseInventory", panel, "CLOSE [I]", Panel, ToggleInventory);
+            Button close = CreateButton("CloseInventory", panel, "CLOSE [I]", _panel, ToggleInventory, _textMain);
             Place(close.GetComponent<RectTransform>(), new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(200f, 44f));
             _inventoryOverlay.SetActive(false);
+        }
+
+        private void BuildAccountOverlay(RectTransform parent)
+        {
+            RectTransform panel = Panel("AccountOverlay", parent, _panelStrong);
+            Anchor(panel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560f, 470f));
+            _accountOverlay = panel.gameObject;
+
+            _accountTitle = Label("AccountTitle", panel, _title, 24, FontStyle.Bold, _accent, TextAnchor.MiddleCenter);
+            Place(_accountTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -22f), new Vector2(520f, 36f));
+
+            _accountTagline = Label("AccountTagline", panel, _tagline, 14, FontStyle.Normal, _textMuted, TextAnchor.MiddleCenter);
+            Place(_accountTagline.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -60f), new Vector2(500f, 34f));
+
+            // --- signed-out group: email + password + sign in / create account ---
+            _signedOutGroup = Group("SignedOutGroup", panel);
+            _emailInput = InputBox("Email", _signedOutGroup.transform, "Email", new Vector2(0f, -112f), new Vector2(440f, 46f), false);
+            _passwordInput = InputBox("Password", _signedOutGroup.transform, "Password (6+ characters)", new Vector2(0f, -168f), new Vector2(440f, 46f), true);
+
+            Button signIn = CreateButton("SignInButton", _signedOutGroup.transform, "SIGN IN", _accent, () => SubmitAuth(false), _accentText);
+            Place(signIn.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(-110f, -230f), new Vector2(210f, 46f));
+
+            Button signUp = CreateButton("SignUpButton", _signedOutGroup.transform, "CREATE ACCOUNT", _panel, () => SubmitAuth(true), _textMain);
+            Place(signUp.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(110f, -230f), new Vector2(210f, 46f));
+
+            // --- signed-in group: user name + sign out ---
+            _signedInGroup = Group("SignedInGroup", panel);
+            _accountUserText = Label("AccountUser", _signedInGroup.transform, "Signed in as Trekker", 20, FontStyle.Bold, _textMain, TextAnchor.MiddleCenter);
+            Place(_accountUserText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -118f), new Vector2(480f, 32f));
+
+            Button signOut = CreateButton("SignOutButton", _signedInGroup.transform, "SIGN OUT", _danger, SubmitSignOut, _textMain);
+            Place(signOut.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0f, -176f), new Vector2(220f, 46f));
+            _signedInGroup.SetActive(false);
+
+            _accountStatus = Label("AccountStatus", panel, "", 15, FontStyle.Bold, _textMuted, TextAnchor.MiddleCenter);
+            Place(_accountStatus.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -300f), new Vector2(500f, 60f));
+
+            Button close = CreateButton("AccountCloseButton", panel, "PLAY OFFLINE", _panel, CloseAccount, _textMain);
+            Place(close.GetComponent<RectTransform>(), new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(260f, 44f));
+            _accountCloseLabel = close.GetComponentInChildren<Text>();
+
+            _accountOverlay.SetActive(false);
         }
 
         private void BuildPauseOverlay(RectTransform parent)
@@ -424,24 +683,86 @@ namespace NepalTrek.UI.Screens
             overlay.offsetMax = Vector2.zero;
             _pauseOverlay = overlay.gameObject;
 
-            Text title = Label("PauseTitle", overlay, "PAUSED", 42, FontStyle.Bold, TextMain, TextAnchor.MiddleCenter);
-            Place(title.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 140f), new Vector2(600f, 60f));
+            _pauseTitle = Label("PauseTitle", overlay, _title, 38, FontStyle.Bold, _textMain, TextAnchor.MiddleCenter);
+            Place(_pauseTitle.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 190f), new Vector2(900f, 54f));
 
-            Button resume = CreateButton("Resume", overlay, "RESUME", Accent, TogglePause, AccentText);
-            Place(resume.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(300f, 50f));
+            _pauseSubtitle = Label("PauseSubtitle", overlay, _tagline, 17, FontStyle.Normal, _textMuted, TextAnchor.MiddleCenter);
+            Place(_pauseSubtitle.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 146f), new Vector2(900f, 30f));
 
-            Button menu = CreateButton("Menu", overlay, "MAIN MENU", Panel, () => SceneLoader.LoadMainMenu());
-            Place(menu.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, -24f), new Vector2(300f, 50f));
+            Button resume = CreateButton("Resume", overlay, _playLabel, _accent, TogglePause, _accentText);
+            Place(resume.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, 64f), new Vector2(440f, 50f));
+            _resumeLabel = resume.GetComponentInChildren<Text>();
 
-            Button quit = CreateButton("Quit", overlay, "QUIT GAME", Danger, SceneLoader.QuitApplication);
-            Place(quit.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, -88f), new Vector2(300f, 50f));
+            Button account = CreateButton("Account", overlay, "ACCOUNT", _panel, () => OpenAccount(true), _textMain);
+            Place(account.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, 4f), new Vector2(300f, 50f));
+
+            Button menu = CreateButton("Menu", overlay, "MAIN MENU", _panel, () => SceneLoader.LoadMainMenu(), _textMain);
+            Place(menu.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, -56f), new Vector2(300f, 50f));
+
+            Button quit = CreateButton("Quit", overlay, "QUIT GAME", _danger, SceneLoader.QuitApplication, _textMain);
+            Place(quit.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, -116f), new Vector2(300f, 50f));
 
             _pauseOverlay.SetActive(false);
         }
 
         // ---------- uGUI helpers ----------
 
-        private static RectTransform Panel(string name, Transform parent, Color color)
+        private static RectTransform Group(string name, Transform parent)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var rt = go.AddComponent<RectTransform>();
+            Stretch(rt);
+            return rt;
+        }
+
+        private InputField InputBox(string name, Transform parent, string placeholder, Vector2 posFromTopCenter, Vector2 size, bool password)
+        {
+            RectTransform bg = Panel(name + "Bg", parent, new Color(1f, 1f, 1f, 0.10f));
+            Place(bg, new Vector2(0.5f, 1f), posFromTopCenter, size);
+
+            var go = new GameObject(name + "Input");
+            go.transform.SetParent(bg, false);
+            var hit = go.AddComponent<Image>();
+            hit.color = new Color(1f, 1f, 1f, 0.02f);
+            Stretch(hit.rectTransform);
+            var input = go.AddComponent<InputField>();
+
+            var textGo = new GameObject("Text");
+            textGo.transform.SetParent(go.transform, false);
+            var text = textGo.AddComponent<Text>();
+            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.fontSize = 18;
+            text.color = _textMain;
+            text.alignment = TextAnchor.MiddleLeft;
+            text.supportRichText = false;
+            Stretch(text.rectTransform);
+            text.rectTransform.offsetMin = new Vector2(12f, 0f);
+            text.rectTransform.offsetMax = new Vector2(-12f, 0f);
+
+            var phGo = new GameObject("Placeholder");
+            phGo.transform.SetParent(go.transform, false);
+            var ph = phGo.AddComponent<Text>();
+            ph.font = text.font;
+            ph.fontSize = 17;
+            ph.fontStyle = FontStyle.Italic;
+            ph.color = _textMuted;
+            ph.text = placeholder;
+            ph.alignment = TextAnchor.MiddleLeft;
+            ph.supportRichText = false;
+            Stretch(ph.rectTransform);
+            ph.rectTransform.offsetMin = new Vector2(12f, 0f);
+            ph.rectTransform.offsetMax = new Vector2(-12f, 0f);
+
+            input.textComponent = text;
+            input.placeholder = ph;
+            input.targetGraphic = hit;
+            input.characterLimit = 120;
+            input.contentType = password ? InputField.ContentType.Password : InputField.ContentType.EmailAddress;
+            return input;
+        }
+
+        private RectTransform Panel(string name, Transform parent, Color color)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -452,7 +773,7 @@ namespace NepalTrek.UI.Screens
             return rt;
         }
 
-        private static RectTransform Panel(string name, Transform parent, Color color, Vector2 anchorMin, Vector2 anchorMax)
+        private RectTransform Panel(string name, Transform parent, Color color, Vector2 anchorMin, Vector2 anchorMax)
         {
             RectTransform rt = Panel(name, parent, color);
             rt.anchorMin = anchorMin;
@@ -481,7 +802,7 @@ namespace NepalTrek.UI.Screens
             return txt;
         }
 
-        private static Button CreateButton(string name, Transform parent, string label, Color bg, UnityEngine.Events.UnityAction onClick, Color? textColor = null)
+        private Button CreateButton(string name, Transform parent, string label, Color bg, UnityEngine.Events.UnityAction onClick, Color textColor)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -490,12 +811,12 @@ namespace NepalTrek.UI.Screens
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
             if (onClick != null) btn.onClick.AddListener(onClick);
-            Text txt = Label("Label", go.transform, label, 19, FontStyle.Bold, textColor ?? TextMain, TextAnchor.MiddleCenter);
+            Text txt = Label("Label", go.transform, label, 19, FontStyle.Bold, textColor, TextAnchor.MiddleCenter);
             Stretch(txt.rectTransform);
             return btn;
         }
 
-        private static Image Bar(string name, Transform parent, Vector2 posFromTopLeft, Vector2 size, Color fill)
+        private Image Bar(string name, Transform parent, Vector2 posFromTopLeft, Vector2 size, Color fill)
         {
             RectTransform bg = Panel(name + "Bg", parent, new Color(1f, 1f, 1f, 0.14f));
             Place(bg, new Vector2(0f, 1f), posFromTopLeft, size);
@@ -537,23 +858,20 @@ namespace NepalTrek.UI.Screens
             rt.sizeDelta = size;
         }
 
-        private static void AddCornerMarks(RectTransform frame)
+        private void AddCornerMarks(RectTransform frame)
         {
             Vector2[] anchors = { new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 0f), new Vector2(1f, 0f) };
             for (int i = 0; i < anchors.Length; i++)
             {
                 Vector2 a = anchors[i];
-                RectTransform h = Panel("CornerH" + i, frame, Accent);
-                RectTransform v = Panel("CornerV" + i, frame, Accent);
+                RectTransform h = Panel("CornerH" + i, frame, _accent);
+                RectTransform v = Panel("CornerV" + i, frame, _accent);
                 h.anchorMin = h.anchorMax = a;
                 v.anchorMin = v.anchorMax = a;
                 h.anchoredPosition = v.anchoredPosition = a;
                 h.pivot = v.pivot = a;
-                bool left = a.x < 0.5f;
-                bool top = a.y > 0.5f;
                 h.sizeDelta = new Vector2(14f, 2f);
                 v.sizeDelta = new Vector2(2f, 14f);
-                h.anchoredPosition += new Vector2(left ? 0f : 0f, top ? 0f : 0f);
             }
         }
 
@@ -561,6 +879,7 @@ namespace NepalTrek.UI.Screens
         {
             const int sz = 128;
             var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
+            Color trail = _accent;
             for (int y = 0; y < sz; y++)
             {
                 float wz = ((float)y / (sz - 1)) * _terrain.TerrainLength;
@@ -570,7 +889,7 @@ namespace NepalTrek.UI.Screens
                     float h = _terrain.SampleGroundHeight(wx, wz) / 160f;
                     bool onTrail = _terrain.DistanceToTrail(wx, wz) < 8f;
                     Color c = onTrail
-                        ? new Color(0.95f, 0.66f, 0.0f)
+                        ? trail
                         : Color.Lerp(new Color(0.14f, 0.24f, 0.16f), new Color(0.72f, 0.76f, 0.80f), h);
                     tex.SetPixel(x, y, c);
                 }
@@ -583,6 +902,57 @@ namespace NepalTrek.UI.Screens
         {
             string[] dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
             return dirs[Mathf.RoundToInt(yaw / 45f) % 8];
+        }
+
+        // ---------- CSS colour parsing (game-config uses #rrggbb and rgba(r,g,b,a)) ----------
+
+        private static Color ParseColor(string value, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return fallback;
+            string s = value.Trim().ToLowerInvariant();
+            if (s.StartsWith("#"))
+            {
+                s = s.Substring(1);
+                if (s.Length == 3) s = "" + s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+                if (s.Length == 6) s += "ff";
+                if (s.Length == 8 && int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int hex))
+                {
+                    return new Color(((hex >> 24) & 0xFF) / 255f, ((hex >> 16) & 0xFF) / 255f, ((hex >> 8) & 0xFF) / 255f, (hex & 0xFF) / 255f);
+                }
+                return fallback;
+            }
+            if (s.StartsWith("rgba(") || s.StartsWith("rgb("))
+            {
+                int open = s.IndexOf('(');
+                int close = s.IndexOf(')');
+                if (open < 0 || close <= open) return fallback;
+                string[] parts = s.Substring(open + 1, close - open - 1).Split(',');
+                if (parts.Length < 3) return fallback;
+                if (!TryParseChannel(parts[0], out float r) || !TryParseChannel(parts[1], out float g) || !TryParseChannel(parts[2], out float b)) return fallback;
+                float a = 1f;
+                if (parts.Length > 3 && !TryParseFloat(parts[3], out a)) return fallback;
+                return new Color(Mathf.Clamp01(r), Mathf.Clamp01(g), Mathf.Clamp01(b), Mathf.Clamp01(a));
+            }
+            return fallback;
+        }
+
+        private static bool TryParseChannel(string raw, out float value)
+        {
+            string t = raw.Trim();
+            if (t.EndsWith("%"))
+            {
+                if (!TryParseFloat(t.TrimEnd('%'), out float pct)) { value = 0f; return false; }
+                value = pct / 100f;
+                return true;
+            }
+            if (!TryParseFloat(t, out float channel)) { value = 0f; return false; }
+            value = channel / 255f;
+            return true;
+        }
+
+        private static bool TryParseFloat(string raw, out float value)
+        {
+            return float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
         }
     }
 }

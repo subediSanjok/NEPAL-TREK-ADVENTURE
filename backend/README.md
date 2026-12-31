@@ -22,6 +22,8 @@ dynamic UI theme and game content (places, missions, rewards) from PostgreSQL.
 1. Open pgAdmin and connect to your database (for example `nepal_trek`).
 2. Open **Query Tool**, then open and run `backend/sql/002_postgres_backend.sql`.
    It creates the tables and adds the default places, missions, rewards and UI theme.
+   Then run `backend/sql/003_unity_client_missions.sql`. It adds the `client` column
+   to `missions` and the four missions used by the Unity project (`client = 'unity'`).
 3. Copy `backend/.env.example` to `backend/.env`. Set:
    - `DATABASE_URL` — same host, port, database, user and password as pgAdmin, for example
      `postgresql://postgres:YOUR_PASSWORD@localhost:5432/nepal_trek`
@@ -42,7 +44,7 @@ dynamic UI theme and game content (places, missions, rewards) from PostgreSQL.
 | Table | What it controls |
 |---|---|
 | `places` | Place names, lat/lon, elevation. Trips must use names from this table. Set `enabled = false` to hide a place. |
-| `missions` | Mission id, title, XP/NPR reward, target `x`/`z`, radius, `requires_mounted`, `enabled`, `sort_order`. |
+| `missions` | Mission id, title, XP/NPR reward, target `x`/`z`, radius, `requires_mounted`, `enabled`, `sort_order`, `client` (`web` or `unity`). `GET /api/v1/game-config` returns only the missions of the asked client (default `web`). |
 | `game_config` key `trip` | `{ "rewardXp": 350, "rewardNpr": 1500, "maxTripsPerHour": 12 }` |
 | `game_config` key `ui` | Theme colours and text: `accent`, `accentText`, `panel`, `panelBorder`, `text`, `textMuted`, `danger`, `success`, `fontFamily`, `title`, `tagline`, `playLabel`. Each colour becomes a CSS variable in the game. |
 | `game_config` key `vehicles` | Vehicle list `[{ "id": "bike", "label": "...", "maxSpeedKmh": 85 }]` |
@@ -78,7 +80,7 @@ places, time, vehicle, duplicates, rate limits and reward values. It does not ru
 | Method | Route | Auth | Body | Result |
 |---|---|---|---|---|
 | GET | `/health` | no | — | `{ ok, authMode }` |
-| GET | `/api/v1/game-config` | no | — | `{ catalog: { ui, places, missions, trip, vehicles } }` |
+| GET | `/api/v1/game-config` | no | `?client=unity` (optional) | `{ catalog: { ui, places, missions, trip, vehicles } }` |
 | POST | `/api/v1/auth/signup` | no | `{ email, password, username? }` | `{ token, user, profile }` |
 | POST | `/api/v1/auth/login` | no | `{ email, password }` | `{ token, user, profile }` |
 | GET | `/api/v1/auth/session` | yes | — | `{ token, user, profile }` |
@@ -99,16 +101,17 @@ npm test        # API tests with an in-memory repository
 npm run typecheck
 ```
 
-Tests cover auth (sign up, login, logout, session), dynamic config, unknown places,
-early-trip rejection, duplicate claims, mission location checks, rate limits and
-the level curve. The PostgreSQL adapter and SQL script were not run against a live
-database here; run them against your pgAdmin database to verify.
+Tests cover auth (sign up, login, logout, session), dynamic config, client mission
+filter, unknown places, early-trip rejection, duplicate claims, mission location
+checks, rate limits and the level curve. The SQL scripts and the API routes were also
+checked against a live PostgreSQL 18 database (schema, auth, claim, trip, config).
 
 ## Files
 
 ```
 backend/
 ├── sql/002_postgres_backend.sql   # PostgreSQL tables, seed data, player view
+├── sql/003_unity_client_missions.sql  # `client` column + Unity missions
 ├── sql/001_server_authoritative_rewards.sql  # Legacy Supabase migration
 ├── src/app.ts            # Express routes and checks
 ├── src/index.ts          # Entry: PostgreSQL mode (default) or Supabase mode

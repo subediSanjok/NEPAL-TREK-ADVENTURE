@@ -68,6 +68,16 @@ const dynamicCatalog = (): GameCatalog => {
         radius: 10,
         requiresMounted: false,
       },
+      unity_mission: {
+        id: 'unity_mission',
+        title: 'Unity Mission',
+        rewardXp: 55,
+        rewardNpr: 66,
+        target: { x: 300, z: 300 },
+        radius: 100,
+        requiresMounted: false,
+        client: 'unity',
+      },
     },
   };
 };
@@ -118,6 +128,30 @@ describe('dynamic game config', () => {
     expect(c.trip).toEqual({ rewardXp: 500, rewardNpr: 2222, maxTripsPerHour: 12 });
     expect(c.places.some((p: any) => p.name === 'Test Place A')).toBe(true);
     expect(c.missions.some((m: any) => m.id === 'test_mission' && m.rewardXp === 77)).toBe(true);
+  });
+
+  it('filters missions by client and keeps other clients hidden', async () => {
+    const web = (await (await fetch(base + '/api/v1/game-config')).json()) as any;
+    expect(web.catalog.missions.some((m: any) => m.id === 'unity_mission')).toBe(false);
+
+    const unity = (await (await fetch(base + '/api/v1/game-config?client=unity')).json()) as any;
+    expect(unity.catalog.missions.some((m: any) => m.id === 'unity_mission')).toBe(true);
+    expect(unity.catalog.missions.some((m: any) => m.id === 'test_mission')).toBe(false);
+  });
+
+  it('accepts a claim for a unity mission and rejects a far-away position', async () => {
+    const started = await post('/api/v1/auth/signup', { email: 'unity@example.com', password: 'secret1' });
+    expect(started.status).toBe(201);
+    const token = started.body.token as string;
+
+    const far = await post('/api/v1/missions/claim', { missionId: 'unity_mission', evidence: { x: 0, z: 0, mounted: false } }, token);
+    expect(far.status).toBe(400);
+    expect(far.body.error.code).toBe('not_at_mission');
+
+    const ok = await post('/api/v1/missions/claim', { missionId: 'unity_mission', evidence: { x: 310, z: 320, mounted: false } }, token);
+    expect(ok.status).toBe(200);
+    expect(ok.body.rewardXp).toBe(55);
+    expect(ok.body.rewardNpr).toBe(66);
   });
 
   it('uses places, missions and reward values from the catalog', async () => {

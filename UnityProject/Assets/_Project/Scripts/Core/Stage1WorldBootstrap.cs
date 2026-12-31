@@ -1,3 +1,4 @@
+using System;
 using NepalTrek.CameraSystem;
 using NepalTrek.Character;
 using NepalTrek.Gameplay;
@@ -7,7 +8,7 @@ using NepalTrek.NPC;
 using NepalTrek.Social;
 using NepalTrek.Trekking;
 using NepalTrek.UI;
-using NepalTrek.UI.GameplayHUD;
+using NepalTrek.UI.Screens;
 using NepalTrek.Vehicles;
 using NepalTrek.World;
 using UnityEngine;
@@ -25,8 +26,17 @@ namespace NepalTrek.Core
     /// </summary>
     public class Stage1WorldBootstrap : MonoBehaviour
     {
+        // Trip places must exist in the server `places` table (see backend/sql/002_postgres_backend.sql).
+        private const string TripFromPlace = "Kathmandu (Thamel)";
+        private const string TripToPlace = "Ghandruk Village";
+
         private TrekInputReader _input;
-        private ContextualGameplayHudController _hud;
+        private PubgStyleHud _hud;
+        private NepalBackendClient _backend;
+        private bool _mounted;
+        private string _tripId;
+        private string _tripFrom;
+        private float _tripRetryAt;
         private ThirdPersonCameraController _cameraController;
         private TrekVitalsSystem _vitals;
         private BackpackInventory _inventory;
@@ -123,7 +133,9 @@ namespace NepalTrek.Core
             var networkMgr = servicesGo.AddComponent<RegionalInstanceManager>();
             servicesGo.AddComponent<PlayFabBackendService>();
             _voice = servicesGo.AddComponent<VoiceChatManager>();
-            var chatMgr = servicesGo.AddComponent<SocialChatManager>();
+            servicesGo.AddComponent<SocialChatManager>();
+            // Backend server (backend/ folder): sign in, mission claims, trip rewards, game-config.
+            _backend = servicesGo.AddComponent<NepalBackendClient>();
 
             // 8. Stage 6 & 8 — Dynamic Weather, Nepali NPCs, Missions & Progression
             _weather = worldRoot.AddComponent<DynamicWeatherSystem>();
@@ -131,13 +143,24 @@ namespace NepalTrek.Core
 
             _missions = servicesGo.AddComponent<MissionAndProgressionSystem>();
             _missions.Initialize();
+            _missions.BindBackend(_backend, () => _playerTransform != null ? _playerTransform.position : Vector3.zero, () => _mounted);
 
             SpawnNepalNpcs(worldRoot.transform);
 
-            // 9. HUD & Event Wiring (Contextual AAA Gameplay HUD)
-            var hudGo = new GameObject("ContextualGameplayHudController");
-            _hud = hudGo.AddComponent<ContextualGameplayHudController>();
-            _hud.Initialize(controller, _terrain, cam.transform, _vitals, _inventory, detector, _missions, _weather, _camping, _voice, networkMgr, chatMgr);
+            // 9. HUD & Event Wiring (PUBG-style HUD, skinned by the server game-config)
+            var hudGo = new GameObject("PubgStyleHud");
+            _hud = hudGo.AddComponent<PubgStyleHud>();
+            _hud.Initialize(controller, _terrain, cam.transform, _vitals, _inventory, detector, _missions, _weather, _voice, networkMgr, _backend);
+
+            // Server-driven UI colours and labels, mission rewards, and account sign-in.
+            _backend.OnSignedIn += HandleBackendSignedIn;
+            _backend.OnSignedOut += HandleBackendSignedOut;
+            _backend.FetchGameCatalog((ok, message, catalog) =>
+            {
+                if (!ok || catalog == null) return;
+                if (_hud != null && catalog.ui != null) _hud.ApplyUiConfig(catalog.ui);
+                if (_missions != null) _missions.ApplyServerMissions(catalog.missions);
+            });
 
             _vitals.OnStatusMessage += msg => _hud.ShowToast(msg);
             _inventory.OnItemMessage += msg => _hud.ShowToast(msg);
@@ -156,6 +179,7 @@ namespace NepalTrek.Core
             bike.OnBikeMessage += msg => _hud.ShowToast(msg, 4f);
             bike.OnMountStateChanged += (mounted, b) =>
             {
+                _mounted = mounted;
                 _hud.SetActiveMotorcycle(mounted ? b : null);
                 if (_cameraController != null) _cameraController.Initialize(mounted ? b.transform : _playerTransform, _input, _cameraController.transform.eulerAngles.y);
                 if (mounted) _missions.CompleteMission("ride_moto");
@@ -166,8 +190,27 @@ namespace NepalTrek.Core
 
             _hud.ShowToast("Welcome to Nepal! Trek north to Ghandruk or ride the Himalayan 450 motorcycle.", 5f);
 
-            Cursor.lockState = CursorLockMode.Locked;
-            Cursor.visible = false;
+            // Sign in when needed. A saved token is restored and the profile comes from the server.
+            if (_backend.IsSignedIn)
+            {
+                _hud.ShowToast("Restoring your trekker profile...", 2.5f);
+                _backend.RestoreSession((ok, message) =>
+                {
+                    if (!ok && _hud != null) _hud.ShowSignIn();
+                    else if (ok && _hud != null) _hud.ShowToast(message, 3f);
+                });
+            }
+            else
+            {
+                _hud.ShowSignIn();
+            }
+
+            // The account overlay locks the cursor and movement. Do not lock them here.
+            if (!_hud.IsAnyMenuOpen)
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
         }
 
         private MotorcycleController SpawnTrailheadMotorcycle(Transform parent)
@@ -295,12 +338,110 @@ namespace NepalTrek.Core
                     _missions.CompleteMission("reach_ghandruk");
                 }
             }
+
+            // Server trips: trailhead (Kathmandu) <-> Ghandruk. Rewards come from the server.
+            UpdateBackendTrip();
+        }
+
+        // ---------- backend account and trips ----------
+
+        private void HandleBackendSignedIn(BackendUser user, BackendProfile profile)
+        {
+            if (user != null && !string.IsNullOrWhiteSpace(user.username) && GameManager.Instance != null)
+                GameManager.Instance.PlayerDisplayName = user.username;
+            if (_missions != null) _missions.ApplyServerProfile(profile);
+
+            _tripId = null;
+            _tripFrom = null;
+            _tripRetryAt = 0f;
+            if (_hud != null) _hud.ShowToast("Signed in as " + (user != null ? user.username : "Trekker") + ".", 3.5f);
+            BeginNextTrip();
+        }
+
+        private void HandleBackendSignedOut()
+        {
+            _tripId = null;
+            _tripFrom = null;
+            if (_missions != null) _missions.ResetServerSession();
+            if (_hud != null) _hud.ShowToast("Signed out. Mission and trip rewards need sign-in.", 4f);
+        }
+
+        private void BeginNextTrip()
+        {
+            if (_backend == null || !_backend.IsSignedIn || _playerTransform == null || _terrain == null) return;
+
+            // Start from the side the player is closer to. Then a round trip is possible.
+            float toGhandruk = Vector3.Distance(_playerTransform.position, _terrain.UpperVillagePosition);
+            float toTrailhead = Vector3.Distance(_playerTransform.position, _terrain.SpawnPosition);
+            string from = toGhandruk < toTrailhead ? TripToPlace : TripFromPlace;
+
+            _tripFrom = from;
+            _tripId = null;
+            _backend.StartTrip(from, (ok, message, tripId) =>
+            {
+                if (ok && !string.IsNullOrEmpty(tripId))
+                {
+                    _tripId = tripId;
+                }
+                else
+                {
+                    _tripRetryAt = Time.unscaledTime + 10f;
+                    if (_hud != null) _hud.ShowToast("Trip not started: " + message, 3f);
+                }
+            });
+        }
+
+        private void UpdateBackendTrip()
+        {
+            if (_backend == null || !_backend.IsSignedIn || _terrain == null || _playerTransform == null) return;
+            if (Time.unscaledTime < _tripRetryAt) return;
+            if (string.IsNullOrEmpty(_tripId))
+            {
+                BeginNextTrip();
+                return;
+            }
+
+            string toPlace = null;
+            if (_tripFrom == TripFromPlace && Vector3.Distance(_playerTransform.position, _terrain.UpperVillagePosition) < 26f)
+                toPlace = TripToPlace;
+            else if (_tripFrom == TripToPlace && Vector3.Distance(_playerTransform.position, _terrain.SpawnPosition) < 30f)
+                toPlace = TripFromPlace;
+            if (toPlace == null) return;
+
+            string tripId = _tripId;
+            string vehicle = _mounted ? "bike" : "trek";
+            _tripRetryAt = Time.unscaledTime + 4f;
+            _backend.CompleteTrip(tripId, toPlace, vehicle, (ok, message, reward) =>
+            {
+                if (ok && reward != null)
+                {
+                    if (_missions != null) _missions.ApplyServerProfile(reward.profile);
+                    if (_hud != null) _hud.ShowToast("Trip reward: +" + reward.rewardXp + " XP, +NPR " + reward.rewardNpr, 4.5f);
+                    if (_tripId == tripId)
+                    {
+                        _tripId = null;
+                        _tripFrom = null;
+                    }
+                    BeginNextTrip();
+                    return;
+                }
+
+                // "Trip is too short" is normal right after arriving: try again after a short wait.
+                _tripRetryAt = Time.unscaledTime + 8f;
+                if (_hud != null && (message == null || message.IndexOf("too short", StringComparison.OrdinalIgnoreCase) < 0))
+                    _hud.ShowToast("Trip not saved: " + message, 4f);
+            });
         }
 
         private void OnDestroy()
         {
             TrekInteractablePoint.OnWorldInfoMessage -= HandleWorldInfoMessage;
             NepalNpcController.OnNpcDialogue -= HandleWorldInfoMessage;
+            if (_backend != null)
+            {
+                _backend.OnSignedIn -= HandleBackendSignedIn;
+                _backend.OnSignedOut -= HandleBackendSignedOut;
+            }
         }
 
         private void HandleWorldInfoMessage(string msg)

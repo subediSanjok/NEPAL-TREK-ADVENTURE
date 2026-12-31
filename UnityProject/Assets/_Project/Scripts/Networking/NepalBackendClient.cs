@@ -72,6 +72,59 @@ namespace NepalTrek.Networking
         public BackendProfile profile;
     }
 
+    // ----- Dynamic game config (GET /api/v1/game-config) -----
+
+    [Serializable]
+    public class UiThemeConfig
+    {
+        public string title;
+        public string tagline;
+        public string playLabel;
+        public string accent;
+        public string accentText;
+        public string panel;
+        public string panelBorder;
+        public string text;
+        public string textMuted;
+        public string danger;
+        public string success;
+        public string fontFamily;
+    }
+
+    [Serializable]
+    public class MissionConfig
+    {
+        public string id;
+        public string title;
+        public int rewardXp;
+        public int rewardNpr;
+        public float radius;
+        public bool requiresMounted;
+        public string client;
+    }
+
+    [Serializable]
+    public class VehicleConfig
+    {
+        public string id;
+        public string label;
+        public float maxSpeedKmh;
+    }
+
+    [Serializable]
+    public class GameConfigCatalog
+    {
+        public UiThemeConfig ui;
+        public MissionConfig[] missions;
+        public VehicleConfig[] vehicles;
+    }
+
+    [Serializable]
+    public class GameConfigEnvelope
+    {
+        public GameConfigCatalog catalog;
+    }
+
     /// <summary>
     /// Client for the backend/ server (Node + PostgreSQL, the same API the web
     /// game uses). Handles sign up, sign in, token restore, profile reads, trip
@@ -94,6 +147,10 @@ namespace NepalTrek.Networking
         public BackendUser User { get; private set; }
         public string Token { get; private set; }
         public bool IsSignedIn => !string.IsNullOrEmpty(Token);
+
+        /// <summary>Fires after a successful sign up, sign in or session restore.</summary>
+        public event Action<BackendUser, BackendProfile> OnSignedIn;
+        public event Action OnSignedOut;
 
         private const string TokenKey = "NTA_BackendToken";
 
@@ -162,6 +219,15 @@ namespace NepalTrek.Networking
             StartCoroutine(FetchConfigRoutine(onComplete));
         }
 
+        /// <summary>
+        /// Reads the dynamic game config as typed data. Passes client=unity so the
+        /// server returns the missions built for the Unity game.
+        /// </summary>
+        public void FetchGameCatalog(Action<bool, string, GameConfigCatalog> onComplete)
+        {
+            StartCoroutine(FetchCatalogRoutine(onComplete));
+        }
+
         // ---------- routines ----------
 
         private IEnumerator PostAuthRoutine(string path, string body, Action<bool, string> onComplete)
@@ -185,6 +251,7 @@ namespace NepalTrek.Networking
                 User = res.user;
                 if (res.profile != null) Profile = res.profile;
                 onComplete?.Invoke(true, "Signed in as " + (res.user != null ? res.user.username : "Trekker"));
+                OnSignedIn?.Invoke(User, Profile);
             }
         }
 
@@ -198,6 +265,7 @@ namespace NepalTrek.Networking
             User = null;
             PlayerPrefs.DeleteKey(TokenKey);
             onComplete?.Invoke(true, "Signed out.");
+            OnSignedOut?.Invoke();
         }
 
         private IEnumerator RestoreSessionRoutine(Action<bool, string> onComplete)
@@ -223,6 +291,7 @@ namespace NepalTrek.Networking
                     if (res.profile != null) Profile = res.profile;
                 }
                 onComplete?.Invoke(true, "Session restored.");
+                OnSignedIn?.Invoke(User, Profile);
             }
         }
 
@@ -302,6 +371,22 @@ namespace NepalTrek.Networking
                     yield break;
                 }
                 onComplete?.Invoke(true, req.downloadHandler.text);
+            }
+        }
+
+        private IEnumerator FetchCatalogRoutine(Action<bool, string, GameConfigCatalog> onComplete)
+        {
+            using (UnityWebRequest req = UnityWebRequest.Get(baseUrl + "/api/v1/game-config?client=unity"))
+            {
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    onComplete?.Invoke(false, ReadError(req), null);
+                    yield break;
+                }
+                GameConfigEnvelope env = JsonUtility.FromJson<GameConfigEnvelope>(req.downloadHandler.text);
+                GameConfigCatalog catalog = env != null ? env.catalog : null;
+                onComplete?.Invoke(catalog != null, catalog != null ? "Game config loaded." : "Server config was empty.", catalog);
             }
         }
 
