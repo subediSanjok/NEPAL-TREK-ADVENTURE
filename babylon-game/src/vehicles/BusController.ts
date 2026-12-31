@@ -108,6 +108,17 @@ export class BusController {
     return this.mounted;
   }
 
+  public distanceTo(pos: Vector3): number {
+    return Vector3.Distance(this.root.position, pos);
+  }
+
+  public getExitPosition(): Vector3 {
+    const side = new Vector3(-Math.cos(this.root.rotation.y) * 2.6, 0, Math.sin(this.root.rotation.y) * 2.6);
+    const p = this.root.position.add(side);
+    p.y = this.root.position.y;
+    return p;
+  }
+
   public setMounted(mount: boolean): void {
     this.mounted = mount;
     if (mount) {

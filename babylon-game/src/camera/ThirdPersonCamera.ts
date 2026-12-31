@@ -66,7 +66,17 @@ export class ThirdPersonCamera {
     }
   }
 
-  public update(dt: number, targetPos: Vector3, speedRatio01 = 0): void {
+  public snapBehind(targetPos: Vector3, facingYawRad: number, radius = 9.5, beta = 1.24): void {
+    this.menuMode = false;
+    this.camera.upperRadiusLimit = 28;
+    this.camera.target.set(targetPos.x, targetPos.y + 1.8, targetPos.z);
+    // In Babylon ArcRotateCamera, alpha = -PI/2 - yaw looks along +Z when yaw = 0
+    this.camera.alpha = -Math.PI * 0.5 - facingYawRad;
+    this.camera.beta = beta;
+    this.camera.radius = radius;
+  }
+
+  public update(dt: number, targetPos: Vector3, speedRatio01 = 0, sampleGroundY?: (x: number, z: number) => number): void {
     if (this.menuMode) {
       this.orbitAngle += dt * 0.07;
       const vc = GAME_CONFIG.villageCenter;
@@ -79,12 +89,12 @@ export class ThirdPersonCamera {
     const desiredTarget = new Vector3(targetPos.x, targetPos.y + preset.heightOffset, targetPos.z);
     Vector3.LerpToRef(this.camera.target, desiredTarget, Math.min(1, dt * 11), this.camera.target);
 
-    // Subtle dynamic FOV boost when sprinting or riding fast on motorcycle
     const targetFov = preset.fov + speedRatio01 * 0.14;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5);
 
     const pos = this.camera.position;
-    const minY = heightAt(pos.x, pos.z) + 1.1;
+    const groundFn = sampleGroundY ?? heightAt;
+    const minY = groundFn(pos.x, pos.z) + 1.1;
     if (pos.y < minY) {
       const minBeta = this.camera.lowerBetaLimit ?? 0.25;
       this.camera.beta = Math.max(minBeta, this.camera.beta - dt * 1.8);

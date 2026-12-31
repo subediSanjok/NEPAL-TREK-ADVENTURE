@@ -29,19 +29,23 @@ function smoothstep(a: number, b: number, x: number): number {
  */
 export class HimalayanWorld {
   public shadowGenerator!: ShadowGenerator;
+  private valleyMeshes: Set<Mesh> = new Set();
   private prayerFlags: { mesh: Mesh; phase: number }[] = [];
   private waterBump!: DynamicTexture;
-  private terrainMesh: Mesh | null = null;
-  private lakeMesh: Mesh | null = null;
-  private worldMeshes: Mesh[] = [];
 
   constructor(private scene: Scene) {
     this.setupLightingAndSky();
+    const beforeCount = this.scene.meshes.length;
     this.buildTerrain();
     this.buildLakeAndPier();
     this.buildVillageAndMonastery();
     this.buildForestAndRocks();
     this.buildPrayerFlags();
+    for (let i = beforeCount; i < this.scene.meshes.length; i++) {
+      const m = this.scene.meshes[i];
+      if (m instanceof Mesh) this.valleyMeshes.add(m);
+      else m.setEnabled(true);
+    }
   }
 
   public addShadowCaster(mesh: Mesh): void {
@@ -49,9 +53,12 @@ export class HimalayanWorld {
   }
 
   public setValleyVisible(visible: boolean): void {
-    if (this.terrainMesh) this.terrainMesh.setEnabled(visible);
-    if (this.lakeMesh) this.lakeMesh.setEnabled(visible);
-    for (const m of this.worldMeshes) m.setEnabled(visible);
+    for (const m of this.scene.meshes) {
+      if (m.name === 'skyDome') continue;
+      if (this.valleyMeshes.has(m as Mesh) || m.name.startsWith('trunk_') || m.name.startsWith('cone_') || m.name.startsWith('rock_')) {
+        m.setEnabled(visible);
+      }
+    }
   }
 
   private setupLightingAndSky(): void {
@@ -170,7 +177,6 @@ export class HimalayanWorld {
     mesh.material = mat;
     mesh.receiveShadows = true;
     mesh.freezeWorldMatrix();
-    this.terrainMesh = mesh;
   }
 
   private buildLakeAndPier(): void {
@@ -189,7 +195,6 @@ export class HimalayanWorld {
     waterMat.alpha = 0.90;
     lake.material = waterMat;
     lake.freezeWorldMatrix();
-    this.lakeMesh = lake;
 
     // Wooden Lakeside Pier
     const woodTex = ProceduralTextures.createWoodPlanks(this.scene);

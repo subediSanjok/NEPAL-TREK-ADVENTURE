@@ -12,19 +12,21 @@ import { BusController } from '../vehicles/BusController';
 import { MotorcycleController } from '../vehicles/MotorcycleController';
 import { altitudeAtY, heightAt } from '../world/heightmap';
 import { HimalayanWorld } from '../world/HimalayanWorld';
-import { RealMapGround } from '../world/RealMapGround';
+import { RealRoadCorridor } from '../world/RealRoadCorridor';
 
 /**
- * Main Babylon.js controller supporting both:
+ * Main Babylon.js controller with:
  * 1) 3D Himalayan Mountain Valley exploration
- * 2) Real-Map Kathmandu/Nepal Road Trips (projecting actual OpenStreetMap/Satellite/Topo roads
- *    onto the 3D ground + live street-level GPS map) with realistic Himalayan 450 Bike and Nepal Tourist Bus.
+ * 2) Real 3D Kathmandu Bus Park & Highway Trip Mode:
+ *    Walk up to the parked Nepal Tourist Bus or Himalayan 450 Bike, press [E] to board/ride,
+ *    drive down the 3D Nepal highway synced with the live OpenStreetMap GPS panel,
+ *    and arrive at the glowing Destination Welcome Gate!
  */
 export class GameApp {
   private engine!: AbstractEngine;
   private scene!: Scene;
   private world!: HimalayanWorld;
-  private realMapGround!: RealMapGround;
+  private roadCorridor!: RealRoadCorridor;
   private player!: PlayerController;
   private bike!: MotorcycleController;
   private bus!: BusController;
@@ -39,7 +41,9 @@ export class GameApp {
   private isPlaying = false;
   private elapsed = 0;
   private stamina = 100;
-  private activeRealStop: ItineraryStop | null = null;
+  private activeStartStop: ItineraryStop | null = null;
+  private activeDestStop: ItineraryStop | null = null;
+  private destinationReached = false;
 
   public async start(canvas: HTMLCanvasElement): Promise<void> {
     const { engine, label } = await this.createBestEngine(canvas);
@@ -50,7 +54,7 @@ export class GameApp {
 
     this.scene = new Scene(this.engine);
     this.world = new HimalayanWorld(this.scene);
-    this.realMapGround = new RealMapGround(this.scene);
+    this.roadCorridor = new RealRoadCorridor(this.scene, (m) => this.world.addShadowCaster(m));
     this.player = new PlayerController(this.scene);
     this.bike = new MotorcycleController(this.scene, (m) => this.world.addShadowCaster(m));
     this.bus = new BusController(this.scene, (m) => this.world.addShadowCaster(m));
@@ -63,13 +67,10 @@ export class GameApp {
       else this.openMenu();
     });
     this.missions = new MissionSystem(this.scene, (msg) => this.controls.showToast(msg));
-
-    this.liveGps = new LiveNavigationMap((layer) => {
-      this.realMapGround.setLayer(layer);
-    });
+    this.liveGps = new LiveNavigationMap();
 
     this.nepalMap = new NepalWorldMap((route, stop, vehicle) => {
-      this.startRealMapTrip(route, stop, vehicle);
+      this.startRealRoadTrip(route, stop, vehicle);
     });
 
     this.menu = new MainMenu(
@@ -87,87 +88,130 @@ export class GameApp {
   private bindVehicleShortcuts(): void {
     window.addEventListener('keydown', (e) => {
       if (!this.isPlaying || this.nepalMap.isVisible() || e.repeat) return;
-      if (e.code === 'KeyB') this.switchToVehicle('bus');
-      if (e.code === 'KeyK') this.switchToVehicle('bike');
+      if (e.code === 'KeyB') this.boardBus();
+      if (e.code === 'KeyK') this.mountBike();
       if (e.code === 'KeyH' && this.bus.isMounted()) this.bus.honkHorn();
     });
 
-    document.getElementById('btn-switch-bike')!.addEventListener('click', () => this.switchToVehicle('bike'));
-    document.getElementById('btn-switch-bus')!.addEventListener('click', () => this.switchToVehicle('bus'));
+    document.getElementById('btn-switch-bike')!.addEventListener('click', () => this.mountBike());
+    document.getElementById('btn-switch-bus')!.addEventListener('click', () => this.boardBus());
     document.getElementById('btn-bus-horn')!.addEventListener('click', () => this.bus.honkHorn());
   }
 
   /**
-   * Starts a trip directly on the ACTUAL real road map of Kathmandu (or any chosen Nepal city)
-   * with the chosen realistic Bus or Bike.
+   * Starts a real 3D road trip from Kathmandu (or selected stop) toward the next destination:
+   * Spawns you ON FOOT at the 3D Kathmandu Departure Plaza with BOTH the Realistic Bus and Realistic Bike
+   * parked in their glowing boarding bays right in front of you so you can walk up and enter/ride!
    */
-  private startRealMapTrip(route: NepalRoute, stop: ItineraryStop, vehicle: TripVehicleChoice): void {
-    this.activeRealStop = stop;
+  private startRealRoadTrip(route: NepalRoute, startStop: ItineraryStop, preferredVehicle: TripVehicleChoice): void {
+    const startIdx = Math.max(0, route.stops.indexOf(startStop));
+    const destStop = route.stops[Math.min(route.stops.length - 1, startIdx + 1)] ?? route.stops[route.stops.length - 1];
+
+    this.activeStartStop = startStop;
+    this.activeDestStop = destStop;
+    this.destinationReached = false;
+
     this.menu.hide();
     this.world.setValleyVisible(false);
-    this.realMapGround.activateAt(stop.lat, stop.lon, 'streets');
+    this.roadCorridor.activate(startStop.lat, startStop.lon, destStop.lat, destStop.lon, destStop.name.split('—')[0].trim());
     this.liveGps.show(route);
 
-    // Position both vehicles at origin (0, 0, 0) = exact GPS of Kathmandu / chosen stop
-    this.bike.root.position.set(0, 0, 0);
-    this.bike.root.rotation.y = 0;
-    this.bus.root.position.set(0, 0, 0);
+    // Dismount both vehicles cleanly and park them at Kathmandu Departure Bays!
+    this.bus.setMounted(false);
+    this.bike.setMounted(false);
+    this.bus.setVisible(true);
+    this.bike.setVisible(true);
+
+    // Bus parked in Bay #1 (Right), Bike parked in Bay #2 (Left), Player starts on foot right between them!
+    this.bus.root.position.set(6.5, 0, 12);
     this.bus.root.rotation.y = 0;
 
-    this.isPlaying = true;
-    this.cameraRig.setMenuMode(false);
-    this.controls.setPlaying(true);
-    this.switchToVehicle(vehicle);
+    this.bike.root.position.set(-5.5, 0, 10);
+    this.bike.root.rotation.y = 0;
 
-    const vName = vehicle === 'bus' ? 'Nepal Tourist Deluxe Bus' : 'Himalayan 450 Motorcycle';
-    this.controls.showToast(`Live Real-Road Map Loaded: ${stop.name} · Driving ${vName}`, 5.0);
+    this.player.root.parent = null;
+    this.player.root.position.set(0, 0, 2);
+    this.player.root.rotation.y = 0;
+
+    this.isPlaying = true;
+    this.controls.setPlaying(true);
+
+    // Eye-level third-person chase camera looking straight down the Kathmandu street at Bus & Bike!
+    this.cameraRig.snapBehind(this.player.root.position, 0, 8.8, 1.28);
+
+    const tip = preferredVehicle === 'bus'
+      ? `Walk right to the Nepal Tourist Bus & press [E] to board (or press [B]), then drive north to ${destStop.name}!`
+      : `Walk left to the Himalayan 450 Bike & press [E] to ride (or press [K]), then ride north to ${destStop.name}!`;
+    this.controls.showToast(tip, 6.0);
   }
 
-  private switchToVehicle(choice: TripVehicleChoice): void {
-    const pos = this.bus.isMounted()
-      ? this.bus.root.position.clone()
-      : this.bike.isMounted()
-        ? this.bike.root.position.clone()
-        : this.player.root.position.clone();
+  private boardBus(): void {
+    if (!this.roadCorridor.isActive()) return;
+    if (this.bike.isMounted()) this.bike.setMounted(false);
 
-    const groundY = this.realMapGround.isActive() ? 0 : heightAt(pos.x, pos.z);
-    pos.y = groundY;
+    this.bus.setVisible(true);
+    this.bus.setMounted(true);
+    this.player.root.parent = this.bus.seatAnchor;
+    this.player.root.position.set(0, -0.75, 0);
+    this.player.root.rotation.set(0, 0, 0);
+    this.vehicleNameEl.textContent = 'NEPAL TOURIST BUS';
+    this.cameraRig.snapBehind(this.bus.root.position, this.bus.root.rotation.y, 16.5, 1.26);
+    this.controls.showToast('Boarded Nepal Tourist Bus! Drive north along the highway · [H] Horn · [E] Exit Bus', 4.0);
+  }
 
-    if (choice === 'bus') {
-      this.bike.setMounted(false);
-      this.bike.setVisible(false);
-      this.bus.setVisible(true);
-      this.bus.root.position.copyFrom(pos);
-      this.bus.setMounted(true);
-      this.player.root.parent = this.bus.seatAnchor;
-      this.player.root.position.set(0, -0.75, 0);
-      this.vehicleNameEl.textContent = 'NEPAL TOURIST BUS';
-      this.controls.showToast('Driving Nepal Tourist Bus · Press [H] for Horn · [K] for Bike', 3.0);
-    } else {
+  private mountBike(): void {
+    if (this.bus.isMounted()) this.bus.setMounted(false);
+
+    this.bike.setVisible(true);
+    this.bike.setMounted(true);
+    this.player.root.parent = this.bike.seatAnchor;
+    this.player.root.position.set(0, -0.78, 0);
+    this.player.root.rotation.set(0, 0, 0);
+    this.vehicleNameEl.textContent = 'HIMALAYAN 450 BIKE';
+    this.cameraRig.snapBehind(this.bike.root.position, this.bike.root.rotation.y, 9.8, 1.26);
+    this.controls.showToast('Mounted Himalayan 450 Bike! W/S Throttle · A/D Lean Steer · [E] Park & Walk', 4.0);
+  }
+
+  private exitCurrentVehicle(): void {
+    if (this.bus.isMounted()) {
       this.bus.setMounted(false);
-      this.bus.setVisible(false);
-      this.bike.setVisible(true);
-      this.bike.root.position.copyFrom(pos);
-      this.bike.setMounted(true);
-      this.player.root.parent = this.bike.seatAnchor;
-      this.player.root.position.set(0, -0.78, 0);
-      this.vehicleNameEl.textContent = 'HIMALAYAN 450 BIKE';
-      this.controls.showToast('Riding Himalayan 450 Bike · Press [B] for Tourist Bus', 3.0);
+      this.player.root.parent = null;
+      this.player.root.position.copyFrom(this.bus.getExitPosition());
+      this.cameraRig.snapBehind(this.player.root.position, this.bus.root.rotation.y, 8.5, 1.28);
+      this.controls.showToast('Stepped off the Nepal Tourist Bus.', 2.5);
+    } else if (this.bike.isMounted()) {
+      this.bike.setMounted(false);
+      this.player.root.parent = null;
+      this.player.root.position.copyFrom(this.bike.getDismountPosition());
+      this.cameraRig.snapBehind(this.player.root.position, this.bike.root.rotation.y, 8.5, 1.28);
+      this.controls.showToast('Parked Himalayan 450 on kickstand.', 2.5);
     }
   }
 
   private enterMountainValley(): void {
-    this.activeRealStop = null;
-    this.realMapGround.deactivate();
+    this.activeStartStop = null;
+    this.activeDestStop = null;
+    this.roadCorridor.deactivate();
     this.liveGps.hide();
     this.world.setValleyVisible(true);
+
     this.bus.setMounted(false);
     this.bus.setVisible(false);
+    this.bike.setMounted(false);
     this.bike.setVisible(true);
+    const bx = GAME_CONFIG.bikeSpawnPoint.x;
+    const bz = GAME_CONFIG.bikeSpawnPoint.z;
+    this.bike.root.position.set(bx, heightAt(bx, bz), bz);
+
+    const sx = GAME_CONFIG.spawnPoint.x;
+    const sz = GAME_CONFIG.spawnPoint.z;
+    this.player.root.parent = null;
+    this.player.root.position.set(sx, heightAt(sx, sz), sz);
+
     this.isPlaying = true;
-    this.cameraRig.setMenuMode(false);
     this.controls.setPlaying(true);
-    this.controls.showToast('Press [M] anytime to open the Real Nepal Map & start a Kathmandu Bus or Bike trip!', 4.5);
+    this.cameraRig.snapBehind(this.player.root.position, 0, 9.5, 1.22);
+    this.controls.showToast('Press [M] to open the Real Nepal Map & start a Kathmandu Bus/Bike road trip!', 4.5);
   }
 
   private openMenu(): void {
@@ -186,6 +230,8 @@ export class GameApp {
       else this.nepalMap.open();
     }
 
+    const isRoadTrip = this.roadCorridor.isActive();
+    const groundSampler = isRoadTrip ? () => 0 : heightAt;
     let speedRatio = 0;
     let focusPos = this.player.root.position;
     let prompt = '';
@@ -199,92 +245,113 @@ export class GameApp {
       }
 
       const moveInput = this.controls.readInput();
-      const isRealMap = this.realMapGround.isActive();
-      const groundSampler = isRealMap ? () => 0 : heightAt;
+      const onFoot = !this.bus.isMounted() && !this.bike.isMounted();
+      const nearBus = isRoadTrip && onFoot && this.bus.distanceTo(this.player.root.position) < 6.5;
+      const nearBike = onFoot && this.bike.distanceTo(this.player.root.position) < 4.5;
+      canRideToggle = !onFoot || nearBus || nearBike;
 
-      const nearBike = !this.bus.isMounted() && this.bike.distanceTo(this.player.root.position) < 4.5;
-      canRideToggle = this.bike.isMounted() || nearBike;
-
-      if (this.controls.consumeInteract() && canRideToggle && !isRealMap) {
-        this.toggleValleyBikeMount();
+      if (this.controls.consumeInteract() && canRideToggle) {
+        if (!onFoot) this.exitCurrentVehicle();
+        else if (nearBus) this.boardBus();
+        else if (nearBike) this.mountBike();
       }
 
-      const activeTelemetry = this.bus.isMounted()
-        ? this.bus.update(dt, moveInput.y, moveInput.x, groundSampler)
-        : this.bike.update(dt, moveInput.y, moveInput.x, isRealMap ? groundSampler : undefined);
+      const bikeTelemetry = this.bike.update(dt, moveInput.y, moveInput.x, isRoadTrip ? groundSampler : undefined);
+      const busTelemetry = this.bus.update(dt, moveInput.y, moveInput.x, groundSampler);
+      const activeTelemetry = this.bus.isMounted() ? busTelemetry : bikeTelemetry;
 
       if (this.bus.isMounted()) {
         focusPos = this.bus.root.position;
-        speedRatio = Math.min(1, activeTelemetry.speedKmh / 75);
+        speedRatio = Math.min(1, busTelemetry.speedKmh / 72);
       } else if (this.bike.isMounted()) {
         focusPos = this.bike.root.position;
-        speedRatio = Math.min(1, activeTelemetry.speedKmh / 85);
+        speedRatio = Math.min(1, bikeTelemetry.speedKmh / 85);
       } else {
         const isMoving = Math.hypot(moveInput.x, moveInput.y) > 0.05;
         const canSprint = moveInput.sprint && this.stamina > 5;
         if (canSprint && isMoving) this.stamina = Math.max(0, this.stamina - dt * 16);
         else this.stamina = Math.min(100, this.stamina + dt * (isMoving ? 6 : 16));
 
-        this.player.update(dt, { ...moveInput, sprint: canSprint }, this.cameraRig.getForwardDirection());
+        this.player.update(dt, { ...moveInput, sprint: canSprint }, this.cameraRig.getForwardDirection(), isRoadTrip ? groundSampler : undefined);
         focusPos = this.player.root.position;
         speedRatio = canSprint && isMoving ? 0.55 : 0;
-        if (nearBike) prompt = '[E] Ride Himalayan 450 Motorcycle';
+
+        if (nearBus) prompt = '[E] Board Nepal Tourist Bus';
+        else if (nearBike) prompt = '[E] Ride Himalayan 450 Motorcycle';
       }
 
-      if (isRealMap) {
-        this.realMapGround.updateAroundPlayer(focusPos.x, focusPos.z);
-        const gps = this.realMapGround.worldToLatLon(focusPos.x, focusPos.z);
+      if (isRoadTrip && this.activeStartStop && this.activeDestStop) {
+        const gps = this.roadCorridor.worldToTripGps(focusPos.x, focusPos.z);
+        const vehLabel = this.bus.isMounted() ? 'Tourist Bus' : this.bike.isMounted() ? 'Himalayan Bike' : 'On Foot';
         const vehHeading = this.bus.isMounted()
           ? ((this.bus.root.rotation.y * 180) / Math.PI + 360) % 360
-          : ((this.bike.root.rotation.y * 180) / Math.PI + 360) % 360;
-        this.liveGps.update(gps.lat, gps.lon, vehHeading, this.bus.isMounted() ? 'Tourist Bus' : 'Himalayan Bike');
+          : this.bike.isMounted()
+            ? ((this.bike.root.rotation.y * 180) / Math.PI + 360) % 360
+            : this.cameraRig.getHeadingDegrees();
+        this.liveGps.update(gps.lat, gps.lon, vehHeading, vehLabel);
+
+        const distDest = this.roadCorridor.distanceToDestination(focusPos);
+        if (!this.destinationReached && distDest < 18) {
+          this.destinationReached = true;
+          this.missions.npr += 1500;
+          this.missions.xp += 350;
+          this.controls.showToast(
+            `DESTINATION REACHED: ${this.activeDestStop.name}! (+350 XP, +NPR 1,500) · Press [M] for next leg!`,
+            7.0,
+          );
+        }
+
+        const curAlt = Math.round(
+          this.activeStartStop.elevationMeters + (this.activeDestStop.elevationMeters - this.activeStartStop.elevationMeters) * gps.progress01,
+        );
+
+        this.controls.updateHud(dt, {
+          altitudeMeters: curAlt,
+          stamina: this.stamina,
+          level: this.missions.level,
+          npr: this.missions.npr,
+          headingDeg: this.cameraRig.getHeadingDegrees(),
+          missionTitle: this.destinationReached
+            ? `Arrived at ${this.activeDestStop.name.split('—')[0].trim()}!`
+            : `Drive to ${this.activeDestStop.name.split('—')[0].trim()}`,
+          missionDistMeters: this.destinationReached ? 0 : distDest,
+          playerX: focusPos.x,
+          playerZ: focusPos.z,
+          missionX: null,
+          missionZ: null,
+          fps: this.engine.getFps(),
+          prompt,
+          canRideToggle,
+          bike: activeTelemetry,
+        });
       } else {
         this.missions.update(focusPos, this.bike.isMounted(), this.elapsed);
+        const activeMission = this.missions.getActiveMission();
+        const mDist = activeMission ? Vector3.Distance(focusPos, activeMission.target) : null;
+
+        this.controls.updateHud(dt, {
+          altitudeMeters: altitudeAtY(focusPos.y),
+          stamina: this.stamina,
+          level: this.missions.level,
+          npr: this.missions.npr,
+          headingDeg: this.cameraRig.getHeadingDegrees(),
+          missionTitle: activeMission ? activeMission.title : 'All Valley Missions Complete!',
+          missionDistMeters: mDist,
+          playerX: focusPos.x,
+          playerZ: focusPos.z,
+          missionX: activeMission ? activeMission.target.x : null,
+          missionZ: activeMission ? activeMission.target.z : null,
+          fps: this.engine.getFps(),
+          prompt,
+          canRideToggle,
+          bike: activeTelemetry,
+        });
       }
-
-      const activeMission = this.missions.getActiveMission();
-      const mDist = !isRealMap && activeMission ? Vector3.Distance(focusPos, activeMission.target) : null;
-
-      this.controls.updateHud(dt, {
-        altitudeMeters: isRealMap && this.activeRealStop ? this.activeRealStop.elevationMeters : altitudeAtY(focusPos.y),
-        stamina: this.stamina,
-        level: this.missions.level,
-        npr: this.missions.npr,
-        headingDeg: this.cameraRig.getHeadingDegrees(),
-        missionTitle: isRealMap && this.activeRealStop
-          ? `Real Road Trip: ${this.activeRealStop.name.split('—')[0].trim()}`
-          : (activeMission ? activeMission.title : 'All Valley Missions Complete!'),
-        missionDistMeters: mDist,
-        playerX: focusPos.x,
-        playerZ: focusPos.z,
-        missionX: !isRealMap && activeMission ? activeMission.target.x : null,
-        missionZ: !isRealMap && activeMission ? activeMission.target.z : null,
-        fps: this.engine.getFps(),
-        prompt,
-        canRideToggle,
-        bike: activeTelemetry,
-      });
     }
 
     this.world.update(this.elapsed);
-    this.cameraRig.update(dt, focusPos, speedRatio);
+    this.cameraRig.update(dt, focusPos, speedRatio, groundSampler);
     this.scene.render();
-  }
-
-  private toggleValleyBikeMount(): void {
-    if (this.bike.isMounted()) {
-      this.bike.setMounted(false);
-      this.player.root.parent = null;
-      this.player.root.position.copyFrom(this.bike.getDismountPosition());
-      this.controls.showToast('Parked Himalayan 450 on kickstand.', 2.0);
-    } else {
-      this.bike.setMounted(true);
-      this.player.root.parent = this.bike.seatAnchor;
-      this.player.root.position.set(0, -0.78, 0);
-      this.player.root.rotation.set(0, 0, 0);
-      this.vehicleNameEl.textContent = 'HIMALAYAN 450 BIKE';
-      this.controls.showToast('Riding Himalayan 450! W/S Throttle · A/D Steer · B Switch to Bus', 3.2);
-    }
   }
 
   private async createBestEngine(canvas: HTMLCanvasElement): Promise<{ engine: AbstractEngine; label: string }> {

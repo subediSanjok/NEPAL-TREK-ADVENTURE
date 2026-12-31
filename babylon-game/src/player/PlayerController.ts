@@ -67,7 +67,7 @@ export class PlayerController {
     this.rightArm = this.makeLimb('rightArm', 0.37, 1.54, 0.16, 0.68, jacket);
   }
 
-  public update(dt: number, input: PlayerMoveInput, cameraForward: Vector3): void {
+  public update(dt: number, input: PlayerMoveInput, cameraForward: Vector3, customGroundY?: (x: number, z: number) => number): void {
     const fwd = new Vector3(cameraForward.x, 0, cameraForward.z);
     if (fwd.lengthSquared() < 0.0001) fwd.set(0, 0, 1);
     fwd.normalize();
@@ -80,7 +80,7 @@ export class PlayerController {
     if (isMoving) {
       moveDir.normalize();
       const speed = (input.sprint ? GAME_CONFIG.sprintSpeed : GAME_CONFIG.walkSpeed) * mag;
-      this.tryMove(moveDir.x * speed * dt, moveDir.z * speed * dt);
+      this.tryMove(moveDir.x * speed * dt, moveDir.z * speed * dt, customGroundY);
 
       const targetYaw = Math.atan2(moveDir.x, moveDir.z);
       let diff = targetYaw - this.root.rotation.y;
@@ -88,7 +88,9 @@ export class PlayerController {
       this.root.rotation.y += diff * Math.min(1, dt * 12);
     }
 
-    const groundY = Math.max(GAME_CONFIG.waterLevelY - 0.35, heightAt(this.root.position.x, this.root.position.z));
+    const groundY = customGroundY
+      ? customGroundY(this.root.position.x, this.root.position.z)
+      : Math.max(GAME_CONFIG.waterLevelY - 0.35, heightAt(this.root.position.x, this.root.position.z));
     if (this.grounded && input.jump) {
       this.velocityY = GAME_CONFIG.jumpSpeed;
       this.grounded = false;
@@ -109,7 +111,12 @@ export class PlayerController {
     this.animateLimbs(dt, isMoving, input.sprint);
   }
 
-  private tryMove(dx: number, dz: number): void {
+  private tryMove(dx: number, dz: number, customGroundY?: (x: number, z: number) => number): void {
+    if (customGroundY) {
+      this.root.position.x = Math.max(-180, Math.min(180, this.root.position.x + dx));
+      this.root.position.z = Math.max(-30, Math.min(840, this.root.position.z + dz));
+      return;
+    }
     const half = GAME_CONFIG.worldSize * 0.5 - 6;
     const step = (mx: number, mz: number): boolean => {
       const nx = Math.max(-half, Math.min(half, this.root.position.x + mx));
