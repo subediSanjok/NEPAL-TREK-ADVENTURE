@@ -16,32 +16,73 @@
         <p class="tagline">Explore Nepal. Ride the Himalayas. Trek Together.</p>
         <div class="menu-actions">
           <button id="btn-play" class="btn-primary">PLAY — ENTER HIMALAYAN VALLEY</button>
-          <button id="btn-controls" class="btn-secondary">CONTROLS &amp; INFO</button>
+          <button id="btn-controls" class="btn-secondary">CONTROLS &amp; EXPLORATION GUIDE</button>
         </div>
         <div id="controls-panel" class="controls-box hidden">
-          <p><strong>Desktop:</strong> WASD / Arrow Keys to move · Shift to sprint · Space to jump · Mouse drag to orbit camera · Scroll to zoom · Esc for Menu</p>
-          <p><strong>Mobile:</strong> Left virtual joystick to move · Drag screen to look around · Sprint &amp; Jump touch buttons</p>
+          <p><strong>Move / Ride:</strong> WASD or Arrow Keys · <strong>Sprint:</strong> Shift · <strong>Jump:</strong> Space</p>
+          <p><strong>360° Camera:</strong> Drag mouse anywhere · Scroll to zoom · <strong>[C]</strong> Switch Camera View</p>
+          <p><strong>Motorcycle:</strong> Walk to the golden Himalayan 450 &amp; press <strong>[E]</strong> to Ride / Dismount</p>
         </div>
         <div class="menu-footer">
           <span id="renderer-badge">Engine: Initializing...</span>
-          <span>Milestone 1 · Babylon.js</span>
+          <span>Babylon.js PBR · Open World</span>
         </div>
       </div>
     </div>
 
-    <!-- Minimal Gameplay HUD -->
+    <!-- AAA Open-World Gameplay HUD -->
     <div id="hud" class="hidden">
-      <div class="hud-top">
-        <div class="hud-pill">
-          <strong id="hud-region">Fictional Himalayan Valley</strong>
-          <span id="hud-alt">1,450 m</span>
+      <!-- Top-Left: Trekker Status -->
+      <div class="hud-card hud-topleft">
+        <div class="profile-row">
+          <span class="badge-gold" id="hud-lvl">LVL 1</span>
+          <strong id="hud-npr">NPR 2,500</strong>
+          <span class="alt-tag" id="hud-alt">1,450 m</span>
         </div>
-        <div class="hud-pill hud-right">
+        <div class="bar-row">
+          <span>STAMINA</span>
+          <div class="bar-track"><div id="bar-stamina" class="bar-fill"></div></div>
+        </div>
+      </div>
+
+      <!-- Top-Center: Compass + Current Adventure Mission -->
+      <div class="hud-card hud-topcenter">
+        <div class="compass-line" id="hud-compass">N · 000°</div>
+        <div class="mission-kicker">CURRENT ADVENTURE</div>
+        <div class="mission-title" id="hud-mission-title">Ride the Himalayan 450</div>
+        <div class="mission-dist" id="hud-mission-dist">Distance: 12 m</div>
+      </div>
+
+      <!-- Top-Right: Circular Mini-Map + Quick Buttons -->
+      <div class="hud-topright">
+        <div class="minimap-ring">
+          <canvas id="minimap" width="164" height="164"></canvas>
+        </div>
+        <div class="hud-mini-actions">
           <span id="hud-fps">-- FPS</span>
+          <button id="btn-cam" class="btn-mini">Cam [C]</button>
           <button id="btn-menu" class="btn-mini">Menu</button>
         </div>
       </div>
-      <div class="hud-hint" id="desktop-hint">WASD Move · Shift Sprint · Space Jump · Drag Mouse Look · Esc Menu</div>
+
+      <!-- Center: Contextual Interact Prompt & Mission Toast -->
+      <div id="hud-toast" class="hud-toast hidden"></div>
+      <div id="hud-prompt" class="hud-prompt hidden">[E] Ride Himalayan 450 Motorcycle</div>
+
+      <!-- Bottom-Right: Contextual Motorcycle Speedometer OR On-Foot Controls -->
+      <div id="bike-hud" class="hud-card hud-bottomright hidden">
+        <div class="bike-header">HIMALAYAN 450 · <span id="bike-gear">GEAR N</span></div>
+        <div class="bike-speed"><span id="bike-speed">0</span> <small>km/h</small></div>
+        <div class="bar-row">
+          <span>FUEL</span>
+          <div class="bar-track"><div id="bar-fuel" class="bar-fill bar-gold"></div></div>
+        </div>
+        <div class="bike-hint">[W/S] Throttle/Brake · [A/D] Lean Steer · [E] Park</div>
+      </div>
+
+      <div id="foot-hint" class="hud-hint">
+        Drag Mouse: 360° Look · [C] Camera (<span id="cam-mode-lbl">Follow</span>) · [E] Ride Bike · [Shift] Sprint · [Space] Jump
+      </div>
     </div>
 
     <!-- Responsive Mobile Touch Controls -->
@@ -50,6 +91,7 @@
         <div id="joy-knob" class="joy-knob"></div>
       </div>
       <div class="touch-actions">
+        <button id="btn-touch-ride" class="touch-btn touch-btn-red hidden">RIDE</button>
         <button id="btn-touch-sprint" class="touch-btn">SPRINT</button>
         <button id="btn-touch-jump" class="touch-btn touch-btn-gold">JUMP</button>
       </div>

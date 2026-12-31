@@ -1,37 +1,90 @@
+import { GAME_CONFIG } from '../config/gameConfig';
 import type { PlayerMoveInput } from '../player/PlayerController';
+import type { BikeTelemetry } from '../vehicles/MotorcycleController';
+import { distanceToRoad, heightAt } from '../world/heightmap';
+
+export interface HudSnapshot {
+  altitudeMeters: number;
+  stamina: number;
+  level: number;
+  npr: number;
+  headingDeg: number;
+  missionTitle: string;
+  missionDistMeters: number | null;
+  playerX: number;
+  playerZ: number;
+  missionX: number | null;
+  missionZ: number | null;
+  fps: number;
+  prompt: string;
+  canRideToggle: boolean;
+  bike: BikeTelemetry;
+}
 
 /**
- * Handles both Desktop (Keyboard) and Mobile (Responsive Touch Virtual Joystick + Buttons) input,
- * plus the lightweight Milestone 1 Gameplay HUD (altitude & FPS).
+ * Handles Desktop + Mobile touch input, AAA Open-World HUD, Circular Mini-Map,
+ * Compass, Mission Tracker, and Contextual Motorcycle Telemetry.
  */
 export class MobileControls {
   private keys = new Set<string>();
   private hud = document.getElementById('hud')!;
   private mobileContainer = document.getElementById('mobile-controls')!;
-  private altEl = document.getElementById('hud-alt')!;
-  private fpsEl = document.getElementById('hud-fps')!;
   private joyBase = document.getElementById('joy-base')!;
   private joyKnob = document.getElementById('joy-knob')!;
+  private touchRideBtn = document.getElementById('btn-touch-ride')!;
+
+  private altEl = document.getElementById('hud-alt')!;
+  private lvlEl = document.getElementById('hud-lvl')!;
+  private nprEl = document.getElementById('hud-npr')!;
+  private staminaBar = document.getElementById('bar-stamina')!;
+  private compassEl = document.getElementById('hud-compass')!;
+  private missionTitleEl = document.getElementById('hud-mission-title')!;
+  private missionDistEl = document.getElementById('hud-mission-dist')!;
+  private fpsEl = document.getElementById('hud-fps')!;
+  private promptEl = document.getElementById('hud-prompt')!;
+  private toastEl = document.getElementById('hud-toast')!;
+  private bikeHud = document.getElementById('bike-hud')!;
+  private bikeSpeedEl = document.getElementById('bike-speed')!;
+  private bikeGearEl = document.getElementById('bike-gear')!;
+  private fuelBar = document.getElementById('bar-fuel')!;
+  private footHint = document.getElementById('foot-hint')!;
+  private camModeLbl = document.getElementById('cam-mode-lbl')!;
+
+  private miniCanvas = document.getElementById('minimap') as HTMLCanvasElement;
+  private miniCtx = this.miniCanvas.getContext('2d')!;
+  private miniBase: HTMLCanvasElement;
 
   private touchVec = { x: 0, y: 0 };
   private touchSprint = false;
   private touchJumpQueued = false;
   private joyPointerId: number | null = null;
   private jumpKeyQueued = false;
+  private interactQueued = false;
+  private camCycleQueued = false;
+  private toastTimer = 0;
 
   constructor(onMenuRequested: () => void) {
+    this.miniBase = this.prerenderMiniMap();
+
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
         onMenuRequested();
         return;
       }
-      if (e.code === 'Space' && !e.repeat) this.jumpKeyQueued = true;
+      if (!e.repeat) {
+        if (e.code === 'Space') this.jumpKeyQueued = true;
+        if (e.code === 'KeyE') this.interactQueued = true;
+        if (e.code === 'KeyC') this.camCycleQueued = true;
+      }
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
 
     document.getElementById('btn-menu')!.addEventListener('click', onMenuRequested);
+    document.getElementById('btn-cam')!.addEventListener('click', () => (this.camCycleQueued = true));
+    this.touchRideBtn.addEventListener('click', () => (this.interactQueued = true));
+
     this.setupTouchControls();
   }
 
@@ -39,6 +92,28 @@ export class MobileControls {
     this.hud.classList.toggle('hidden', !playing);
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth <= 768;
     this.mobileContainer.classList.toggle('hidden', !playing || !isTouch);
+  }
+
+  public setCameraLabel(label: string): void {
+    this.camModeLbl.textContent = label;
+  }
+
+  public showToast(msg: string, seconds = 3.8): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.remove('hidden');
+    this.toastTimer = seconds;
+  }
+
+  public consumeInteract(): boolean {
+    const v = this.interactQueued;
+    this.interactQueued = false;
+    return v;
+  }
+
+  public consumeCameraCycle(): boolean {
+    const v = this.camCycleQueued;
+    this.camCycleQueued = false;
+    return v;
   }
 
   public readInput(): PlayerMoveInput {
@@ -62,9 +137,123 @@ export class MobileControls {
     return { x, y, sprint, jump };
   }
 
-  public updateHud(altitudeMeters: number, fps: number): void {
-    this.altEl.textContent = `${Math.round(altitudeMeters).toLocaleString('en-US')} m`;
-    this.fpsEl.textContent = `${Math.round(fps)} FPS`;
+  public updateHud(dt: number, s: HudSnapshot): void {
+    this.altEl.textContent = `${Math.round(s.altitudeMeters).toLocaleString('en-US')} m`;
+    this.lvlEl.textContent = `LVL ${s.level}`;
+    this.nprEl.textContent = `NPR ${s.npr.toLocaleString('en-US')}`;
+    this.staminaBar.style.width = `${Math.max(0, Math.min(100, s.stamina))}%`;
+    this.fpsEl.textContent = `${Math.round(s.fps)} FPS`;
+
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const card = dirs[Math.round(s.headingDeg / 45) % 8];
+    this.compassEl.textContent = `${card} · ${String(Math.round(s.headingDeg)).padStart(3, '0')}°`;
+
+    this.missionTitleEl.textContent = s.missionTitle;
+    this.missionDistEl.textContent =
+      s.missionDistMeters === null
+        ? 'Free 360° Exploration'
+        : `Distance: ${Math.round(s.missionDistMeters)} m`;
+
+    this.promptEl.textContent = s.prompt;
+    this.promptEl.classList.toggle('hidden', !s.prompt);
+
+    this.touchRideBtn.classList.toggle('hidden', !s.canRideToggle);
+    this.touchRideBtn.textContent = s.bike.mounted ? 'PARK' : 'RIDE';
+
+    this.bikeHud.classList.toggle('hidden', !s.bike.mounted);
+    this.footHint.classList.toggle('hidden', s.bike.mounted);
+    if (s.bike.mounted) {
+      this.bikeSpeedEl.textContent = `${Math.round(s.bike.speedKmh)}`;
+      this.bikeGearEl.textContent = `GEAR ${s.bike.gear}`;
+      this.fuelBar.style.width = `${(s.bike.fuelLiters / s.bike.maxFuelLiters) * 100}%`;
+    }
+
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.toastEl.classList.add('hidden');
+    }
+
+    this.drawMiniMap(s.playerX, s.playerZ, s.headingDeg, s.missionX, s.missionZ);
+  }
+
+  private prerenderMiniMap(): HTMLCanvasElement {
+    const N = 164;
+    const c = document.createElement('canvas');
+    c.width = N;
+    c.height = N;
+    const ctx = c.getContext('2d')!;
+    const img = ctx.createImageData(N, N);
+    const half = GAME_CONFIG.worldSize * 0.5;
+
+    for (let j = 0; j < N; j++) {
+      const z = half - (j / (N - 1)) * GAME_CONFIG.worldSize;
+      for (let i = 0; i < N; i++) {
+        const x = (i / (N - 1)) * GAME_CONFIG.worldSize - half;
+        const y = heightAt(x, z);
+        const k = (j * N + i) * 4;
+        if (y <= GAME_CONFIG.waterLevelY + 0.1) {
+          img.data[k] = 26;
+          img.data[k + 1] = 86;
+          img.data[k + 2] = 132;
+        } else if (distanceToRoad(x, z) < 4.5) {
+          img.data[k] = 229;
+          img.data[k + 1] = 180;
+          img.data[k + 2] = 75;
+        } else if (y > 46) {
+          img.data[k] = 230;
+          img.data[k + 1] = 236;
+          img.data[k + 2] = 244;
+        } else {
+          const shade = Math.min(1, y / 45);
+          img.data[k] = Math.floor(38 + shade * 65);
+          img.data[k + 1] = Math.floor(72 + shade * 55);
+          img.data[k + 2] = Math.floor(42 + shade * 45);
+        }
+        img.data[k + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  private drawMiniMap(px: number, pz: number, headingDeg: number, mx: number | null, mz: number | null): void {
+    const ctx = this.miniCtx;
+    const N = this.miniCanvas.width;
+    const half = GAME_CONFIG.worldSize * 0.5;
+    const toPx = (wx: number, wz: number): [number, number] => [
+      ((wx + half) / GAME_CONFIG.worldSize) * N,
+      ((half - wz) / GAME_CONFIG.worldSize) * N,
+    ];
+
+    ctx.drawImage(this.miniBase, 0, 0);
+
+    if (mx !== null && mz !== null) {
+      const [qx, qy] = toPx(mx, mz);
+      ctx.fillStyle = '#e5b44b';
+      ctx.beginPath();
+      ctx.arc(qx, qy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#101713';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    const [ux, uy] = toPx(px, pz);
+    ctx.save();
+    ctx.translate(ux, uy);
+    ctx.rotate((headingDeg * Math.PI) / 180);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#101713';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(5, 6);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-5, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   private setupTouchControls(): void {
@@ -90,11 +279,9 @@ export class MobileControls {
       this.joyBase.setPointerCapture(e.pointerId);
       updateJoy(e.clientX, e.clientY);
     });
-
     this.joyBase.addEventListener('pointermove', (e) => {
       if (e.pointerId === this.joyPointerId) updateJoy(e.clientX, e.clientY);
     });
-
     const resetJoy = (e: PointerEvent) => {
       if (e.pointerId !== this.joyPointerId) return;
       this.joyPointerId = null;
