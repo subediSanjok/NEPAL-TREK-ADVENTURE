@@ -61,6 +61,7 @@ export class MobileControls {
   private jumpKeyQueued = false;
   private interactQueued = false;
   private camCycleQueued = false;
+  private mapToggleQueued = false;
   private toastTimer = 0;
 
   constructor(onMenuRequested: () => void) {
@@ -75,6 +76,7 @@ export class MobileControls {
         if (e.code === 'Space') this.jumpKeyQueued = true;
         if (e.code === 'KeyE') this.interactQueued = true;
         if (e.code === 'KeyC') this.camCycleQueued = true;
+        if (e.code === 'KeyM') this.mapToggleQueued = true;
       }
       this.keys.add(e.code);
     });
@@ -83,6 +85,7 @@ export class MobileControls {
 
     document.getElementById('btn-menu')!.addEventListener('click', onMenuRequested);
     document.getElementById('btn-cam')!.addEventListener('click', () => (this.camCycleQueued = true));
+    document.getElementById('btn-map-hud')!.addEventListener('click', () => (this.mapToggleQueued = true));
     this.touchRideBtn.addEventListener('click', () => (this.interactQueued = true));
 
     this.setupTouchControls();
@@ -113,6 +116,12 @@ export class MobileControls {
   public consumeCameraCycle(): boolean {
     const v = this.camCycleQueued;
     this.camCycleQueued = false;
+    return v;
+  }
+
+  public consumeMapToggle(): boolean {
+    const v = this.mapToggleQueued;
+    this.mapToggleQueued = false;
     return v;
   }
 

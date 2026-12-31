@@ -16,6 +16,7 @@
         <p class="tagline">Explore Nepal. Ride the Himalayas. Trek Together.</p>
         <div class="menu-actions">
           <button id="btn-play" class="btn-primary">PLAY — ENTER HIMALAYAN VALLEY</button>
+          <button id="btn-open-map-menu" class="btn-secondary">NEPAL MAP &amp; FULL ITINERARY [M]</button>
           <button id="btn-controls" class="btn-secondary">CONTROLS &amp; EXPLORATION GUIDE</button>
         </div>
         <div id="controls-panel" class="controls-box hidden">
@@ -60,6 +61,7 @@
         </div>
         <div class="hud-mini-actions">
           <span id="hud-fps">-- FPS</span>
+          <button id="btn-map-hud" class="btn-mini">Map [M]</button>
           <button id="btn-cam" class="btn-mini">Cam [C]</button>
           <button id="btn-menu" class="btn-mini">Menu</button>
         </div>
@@ -94,6 +96,51 @@
         <button id="btn-touch-ride" class="touch-btn touch-btn-red hidden">RIDE</button>
         <button id="btn-touch-sprint" class="touch-btn">SPRINT</button>
         <button id="btn-touch-jump" class="touch-btn touch-btn-gold">JUMP</button>
+      </div>
+    </div>
+
+    <!-- Actual Interactive Nepal Map & Full Itinerary Modal -->
+    <div id="nepal-map-modal" class="map-modal hidden">
+      <div class="map-shell">
+        <div class="map-topbar">
+          <div>
+            <h2>NEPAL EXPEDITION MAP &amp; ITINERARY</h2>
+            <div id="route-tabs" class="map-chips"></div>
+          </div>
+          <button id="btn-close-map" class="btn-secondary">CLOSE [M]</button>
+        </div>
+
+        <div class="map-body">
+          <!-- Left: Interactive Real Nepal Map Canvas + Layer Controls -->
+          <div class="map-viewport">
+            <canvas id="nepal-map-canvas"></canvas>
+            <div class="map-layer-bar">
+              <button class="map-chip active" data-base-layer="topo">Topographic</button>
+              <button class="map-chip" data-base-layer="satellite">Satellite</button>
+              <button class="map-chip" data-base-layer="streets">Roads / OSM</button>
+              <button class="map-chip" data-base-layer="tactical">Tactical Offline</button>
+            </div>
+            <div class="map-overlay-toggles">
+              <label><input type="checkbox" id="chk-layer-route" checked /> Route &amp; Start/End</label>
+              <label><input type="checkbox" id="chk-layer-border" checked /> Nepal Border</label>
+              <label><input type="checkbox" id="chk-layer-peaks" checked /> 8,000m Peaks</label>
+              <label><input type="checkbox" id="chk-layer-belts" /> Elevation Belts</label>
+            </div>
+            <div class="map-zoom-controls">
+              <button id="btn-zoom-in" class="btn-mini">+</button>
+              <button id="btn-zoom-out" class="btn-mini">-</button>
+              <button id="btn-reset-map" class="btn-mini">Nepal</button>
+            </div>
+          </div>
+
+          <!-- Right: Start/End Summary & Full Day-by-Day Itinerary -->
+          <div class="itinerary-sidebar">
+            <div id="route-meta" class="route-meta"></div>
+            <div id="start-end-summary" class="start-end-box"></div>
+            <div id="itinerary-list" class="itinerary-list"></div>
+            <button id="btn-start-from-stop" class="btn-primary">START 3D TREK FROM START POINT</button>
+          </div>
+        </div>
       </div>
     </div>
 

@@ -5,6 +5,7 @@ import { MissionSystem } from '../gameplay/MissionSystem';
 import { PlayerController } from '../player/PlayerController';
 import { MainMenu } from '../ui/MainMenu';
 import { MobileControls } from '../ui/MobileControls';
+import { NepalWorldMap } from '../ui/NepalWorldMap';
 import { MotorcycleController } from '../vehicles/MotorcycleController';
 import { altitudeAtY } from '../world/heightmap';
 import { HimalayanWorld } from '../world/HimalayanWorld';
@@ -24,6 +25,7 @@ export class GameApp {
   private cameraRig!: ThirdPersonCamera;
   private menu!: MainMenu;
   private controls!: MobileControls;
+  private nepalMap!: NepalWorldMap;
 
   private isPlaying = false;
   private elapsed = 0;
@@ -42,9 +44,20 @@ export class GameApp {
     this.bike = new MotorcycleController(this.scene, (m) => this.world.addShadowCaster(m));
     this.cameraRig = new ThirdPersonCamera(this.scene, canvas);
 
-    this.controls = new MobileControls(() => this.openMenu());
+    this.controls = new MobileControls(() => {
+      if (this.nepalMap.isVisible()) this.nepalMap.close();
+      else this.openMenu();
+    });
     this.missions = new MissionSystem(this.scene, (msg) => this.controls.showToast(msg));
-    this.menu = new MainMenu(() => this.enterWorld());
+    this.nepalMap = new NepalWorldMap((route, stop) => {
+      this.menu.hide();
+      this.enterWorld();
+      this.controls.showToast(`Expedition: ${route.title} — Starting at ${stop.name} (${stop.elevationMeters} m)`, 5.0);
+    });
+    this.menu = new MainMenu(
+      () => this.enterWorld(),
+      () => this.nepalMap.open(),
+    );
     this.menu.setRendererInfo(label);
 
     window.addEventListener('resize', () => this.engine.resize());
@@ -58,7 +71,12 @@ export class GameApp {
       let prompt = '';
       let canRideToggle = false;
 
-      if (this.isPlaying) {
+      if (this.controls.consumeMapToggle()) {
+        if (this.nepalMap.isVisible()) this.nepalMap.close();
+        else this.nepalMap.open();
+      }
+
+      if (this.isPlaying && !this.nepalMap.isVisible()) {
         if (this.controls.consumeCameraCycle()) {
           const mode = this.cameraRig.cycleStyle();
           this.controls.setCameraLabel(mode);

@@ -455,3 +455,258 @@ body {
     min-width: 240px;
   }
 }
+
+/* Interactive Real Nepal Map & Full Itinerary Modal */
+.map-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(8, 12, 10, 0.88);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.map-shell {
+  width: min(1320px, 98vw);
+  height: min(860px, 94vh);
+  background: #101713;
+  border: 1px solid rgba(229, 180, 75, 0.45);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+}
+
+.map-topbar {
+  padding: 12px 18px;
+  background: #17241f;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.map-topbar h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  letter-spacing: 2px;
+  color: var(--gold);
+}
+
+.map-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.map-chip {
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 23, 19, 0.85);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.map-chip.active {
+  background: var(--gold);
+  color: #101713;
+  border-color: var(--gold);
+}
+
+.map-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 410px;
+}
+
+.map-viewport {
+  position: relative;
+  min-height: 0;
+  background: #121c17;
+  overflow: hidden;
+}
+
+#nepal-map-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+#nepal-map-canvas:active {
+  cursor: grabbing;
+}
+
+.map-layer-bar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.map-overlay-toggles {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(16, 23, 19, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  font-size: 12px;
+}
+
+.map-overlay-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.map-zoom-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.itinerary-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: #141e19;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  min-height: 0;
+}
+
+.route-meta {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.route-meta strong {
+  color: #fff;
+  font-size: 15px;
+}
+
+.route-meta p {
+  margin: 5px 0 0;
+  line-height: 1.4;
+}
+
+.start-end-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(16, 23, 19, 0.85);
+  border: 1px solid rgba(229, 180, 75, 0.3);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.pin-start,
+.pin-end {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 800;
+  font-size: 10px;
+  margin-right: 4px;
+}
+
+.pin-start {
+  background: #2ecc71;
+  color: #101713;
+}
+
+.pin-end {
+  background: var(--nepal-red);
+  color: #fff;
+}
+
+.itinerary-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.itinerary-card {
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(23, 36, 31, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.itinerary-card.selected {
+  border-color: var(--gold);
+  background: rgba(34, 52, 44, 0.95);
+}
+
+.it-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.it-day {
+  background: var(--gold);
+  color: #101713;
+  font-weight: 800;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.it-alt {
+  margin-left: auto;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.it-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8cc596;
+  font-weight: 700;
+}
+
+.it-desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+@media (max-width: 900px) {
+  .map-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: 46% 54%;
+  }
+  .itinerary-sidebar {
+    border-left: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+}

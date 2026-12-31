@@ -6,10 +6,14 @@ export class MainMenu {
   private controlsPanel = document.getElementById('controls-panel')!;
   private rendererBadge = document.getElementById('renderer-badge')!;
 
-  constructor(onPlayClicked: () => void) {
+  constructor(onPlayClicked: () => void, onOpenMapClicked: () => void) {
     document.getElementById('btn-play')!.addEventListener('click', () => {
       this.hide();
       onPlayClicked();
+    });
+
+    document.getElementById('btn-open-map-menu')!.addEventListener('click', () => {
+      onOpenMapClicked();
     });
 
     document.getElementById('btn-controls')!.addEventListener('click', () => {
