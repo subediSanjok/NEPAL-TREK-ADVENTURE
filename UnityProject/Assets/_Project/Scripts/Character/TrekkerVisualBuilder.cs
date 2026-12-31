@@ -17,6 +17,9 @@ namespace NepalTrek.Character
         public Transform LeftLegPivot { get; private set; }
         public Transform RightLegPivot { get; private set; }
 
+        private GameObject _leftPole;
+        private GameObject _rightPole;
+
         public void BuildVisuals(Color jacketColor)
         {
             if (VisualRoot != null) return;
@@ -49,9 +52,23 @@ namespace NepalTrek.Character
             LeftArmPivot = CreateLimb("LeftArm", root, new Vector3(-0.32f, 1.46f, 0f), new Vector3(0.15f, 0.60f, 0.15f), jacketMat, bootMat, isLeg: false);
             RightArmPivot = CreateLimb("RightArm", root, new Vector3(0.32f, 1.46f, 0f), new Vector3(0.15f, 0.60f, 0.15f), jacketMat, bootMat, isLeg: false);
 
+            // Optional Trekking Poles (toggled in Stage 2 via P)
+            Material poleMat = MaterialFactory.CreateLit("TrekkingPoleMetal", new Color(0.75f, 0.78f, 0.82f), 0.6f, 0.7f);
+            _leftPole = CreatePart("LeftTrekkingPole", PrimitiveType.Cylinder, LeftArmPivot, new Vector3(0f, -0.78f, 0.16f), new Vector3(0.03f, 0.62f, 0.03f), poleMat).gameObject;
+            _rightPole = CreatePart("RightTrekkingPole", PrimitiveType.Cylinder, RightArmPivot, new Vector3(0f, -0.78f, 0.16f), new Vector3(0.03f, 0.62f, 0.03f), poleMat).gameObject;
+            _leftPole.transform.localRotation = Quaternion.Euler(14f, 0f, 0f);
+            _rightPole.transform.localRotation = Quaternion.Euler(14f, 0f, 0f);
+            SetTrekkingPolesVisible(false);
+
             // Articulated Legs with Hiking Boots
             LeftLegPivot = CreateLimb("LeftLeg", root, new Vector3(-0.13f, 0.88f, 0f), new Vector3(0.18f, 0.76f, 0.18f), pantsMat, bootMat, isLeg: true);
             RightLegPivot = CreateLimb("RightLeg", root, new Vector3(0.13f, 0.88f, 0f), new Vector3(0.18f, 0.76f, 0.18f), pantsMat, bootMat, isLeg: true);
+        }
+
+        public void SetTrekkingPolesVisible(bool visible)
+        {
+            if (_leftPole != null) _leftPole.SetActive(visible);
+            if (_rightPole != null) _rightPole.SetActive(visible);
         }
 
         private static Transform CreateLimb(string name, Transform parent, Vector3 pivotPos, Vector3 size, Material mainMat, Material bootMat, bool isLeg)

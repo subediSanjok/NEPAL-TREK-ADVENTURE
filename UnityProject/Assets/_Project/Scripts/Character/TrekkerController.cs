@@ -1,4 +1,6 @@
 using NepalTrek.Input;
+using NepalTrek.Trekking;
+using NepalTrek.World;
 using UnityEngine;
 
 namespace NepalTrek.Character
@@ -34,6 +36,8 @@ namespace NepalTrek.Character
         private TrekInputReader _input;
         private Transform _cameraTransform;
         private TrekkerAnimator _animator;
+        private TrekVitalsSystem _vitals;
+        private HimalayanTerrainGenerator _terrain;
 
         private float _verticalVelocity;
         private float _turnVelocity;
@@ -44,7 +48,7 @@ namespace NepalTrek.Character
         public float CurrentHorizontalSpeed { get; private set; }
         public bool IsGrounded => _cc != null && _cc.isGrounded;
 
-        public void Initialize(TrekInputReader inputReader, Transform cameraTransform, TrekkerAnimator animator)
+        public void Initialize(TrekInputReader inputReader, Transform cameraTransform, TrekkerAnimator animator, TrekVitalsSystem vitals = null, HimalayanTerrainGenerator terrain = null)
         {
             _cc = GetComponent<CharacterController>();
             _cc.height = 1.8f;
@@ -56,6 +60,8 @@ namespace NepalTrek.Character
             _input = inputReader;
             _cameraTransform = cameraTransform;
             _animator = animator;
+            _vitals = vitals;
+            _terrain = terrain;
         }
 
         public void SetMovementLocked(bool locked)
@@ -77,11 +83,13 @@ namespace NepalTrek.Character
             Vector2 moveInput = _movementLocked ? Vector2.zero : _input.MoveInput;
             bool hasInput = moveInput.sqrMagnitude > 0.01f;
 
-            bool wantsSprint = hasInput && _input.IsSprintHeld && !_walkModeToggled;
+            bool canSprint = _vitals == null || _vitals.CanSprint;
+            bool wantsSprint = hasInput && _input.IsSprintHeld && !_walkModeToggled && canSprint;
+            float speedMul = _vitals != null ? _vitals.GetMovementSpeedMultiplier() : 1f;
             float targetSpeed = 0f;
             if (hasInput)
             {
-                targetSpeed = wantsSprint ? sprintSpeed : (_walkModeToggled ? walkSpeed : runSpeed);
+                targetSpeed = (wantsSprint ? sprintSpeed : (_walkModeToggled ? walkSpeed : runSpeed)) * speedMul;
             }
 
             Vector3 horizontalMove = Vector3.zero;
@@ -102,6 +110,7 @@ namespace NepalTrek.Character
                 if (!_movementLocked && _input.JumpPressedThisFrame)
                 {
                     _verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
+                    if (_vitals != null) _vitals.OnJumpUsed();
                 }
             }
             else
@@ -124,6 +133,19 @@ namespace NepalTrek.Character
                 CurrentGait = TrekGait.Walk;
             else
                 CurrentGait = TrekGait.Run;
+
+            if (_vitals != null)
+            {
+                float alt = _terrain != null ? _terrain.GetAltitudeMeters(transform.position.y) : 1520f;
+                float slopeDeg = 0f;
+                if (Physics.Raycast(transform.position + Vector3.up * 0.3f, Vector3.down, out RaycastHit hit, 1.5f))
+                {
+                    slopeDeg = Vector3.Angle(hit.normal, Vector3.up);
+                }
+                bool isMoving = CurrentHorizontalSpeed > 0.25f;
+                bool isRunning = CurrentGait == TrekGait.Run;
+                _vitals.UpdateVitals(dt, alt, isMoving, wantsSprint, isRunning, slopeDeg);
+            }
 
             if (_animator != null)
             {

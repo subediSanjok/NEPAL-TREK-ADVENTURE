@@ -20,6 +20,11 @@ namespace NepalTrek.Input
         public bool InteractPressedThisFrame { get; private set; }
         public bool PausePressedThisFrame { get; private set; }
         public bool CursorTogglePressedThisFrame { get; private set; }
+        public bool InventoryPressedThisFrame { get; private set; }
+        public bool CampPressedThisFrame { get; private set; }
+        public bool PolesTogglePressedThisFrame { get; private set; }
+        public bool PhotoPressedThisFrame { get; private set; }
+        public int QuickSlotPressed { get; private set; } // 1..4 or 0 if none
 
         // Hooks for Mobile Virtual Controls (Stage 7)
         private Vector2 _virtualMove;
@@ -43,6 +48,11 @@ namespace NepalTrek.Input
             bool interact = false;
             bool pause = false;
             bool cursorToggle = false;
+            bool inventory = false;
+            bool camp = false;
+            bool poles = false;
+            bool photo = false;
+            int quickSlot = 0;
 
 #if ENABLE_INPUT_SYSTEM
             var kb = Keyboard.current;
@@ -63,6 +73,14 @@ namespace NepalTrek.Input
                 interact = kb.eKey.wasPressedThisFrame;
                 pause = kb.escapeKey.wasPressedThisFrame;
                 cursorToggle = kb.tabKey.wasPressedThisFrame;
+                inventory = kb.iKey.wasPressedThisFrame;
+                camp = kb.cKey.wasPressedThisFrame;
+                poles = kb.pKey.wasPressedThisFrame;
+                photo = kb.fKey.wasPressedThisFrame;
+                if (kb.digit1Key.wasPressedThisFrame) quickSlot = 1;
+                else if (kb.digit2Key.wasPressedThisFrame) quickSlot = 2;
+                else if (kb.digit3Key.wasPressedThisFrame) quickSlot = 3;
+                else if (kb.digit4Key.wasPressedThisFrame) quickSlot = 4;
             }
 
             if (mouse != null)
@@ -100,6 +118,14 @@ namespace NepalTrek.Input
             interact = UnityEngine.Input.GetKeyDown(KeyCode.E);
             pause = UnityEngine.Input.GetKeyDown(KeyCode.Escape);
             cursorToggle = UnityEngine.Input.GetKeyDown(KeyCode.Tab);
+            inventory = UnityEngine.Input.GetKeyDown(KeyCode.I);
+            camp = UnityEngine.Input.GetKeyDown(KeyCode.C);
+            poles = UnityEngine.Input.GetKeyDown(KeyCode.P);
+            photo = UnityEngine.Input.GetKeyDown(KeyCode.F);
+            if (UnityEngine.Input.GetKeyDown(KeyCode.Alpha1)) quickSlot = 1;
+            else if (UnityEngine.Input.GetKeyDown(KeyCode.Alpha2)) quickSlot = 2;
+            else if (UnityEngine.Input.GetKeyDown(KeyCode.Alpha3)) quickSlot = 3;
+            else if (UnityEngine.Input.GetKeyDown(KeyCode.Alpha4)) quickSlot = 4;
 #endif
 
             if (_virtualMove.sqrMagnitude > 0.01f) move = _virtualMove;
@@ -117,6 +143,11 @@ namespace NepalTrek.Input
             InteractPressedThisFrame = interact;
             PausePressedThisFrame = pause;
             CursorTogglePressedThisFrame = cursorToggle;
+            InventoryPressedThisFrame = inventory;
+            CampPressedThisFrame = camp;
+            PolesTogglePressedThisFrame = poles;
+            PhotoPressedThisFrame = photo;
+            QuickSlotPressed = quickSlot;
         }
     }
 }

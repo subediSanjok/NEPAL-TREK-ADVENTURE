@@ -12,11 +12,11 @@
 - [x] Create `MainMenu.unity`, `Stage1_HimalayanValley.unity`, and one-click Unity Editor setup tool
 - [ ] User opens `UnityProject/` in Unity 6 LTS to compile & verify Play Mode
 
-## Stage 2 — Trekking & Survival
-- [ ] Stamina, hydration, energy, and altitude acclimatization systems
-- [ ] Backpack inventory, food/water consumption, trekking poles toggle
-- [ ] Interactive trail waypoints, resting at teahouses, camping & sleeping
-- [ ] Photo mode / mountain photography journal
+## Stage 2 — Trekking & Survival (Implemented)
+- [x] Stamina, hydration, energy, and altitude acclimatization systems (`TrekVitalsSystem`)
+- [x] Backpack inventory, food/water consumption, carry weight, trekking poles toggle (`BackpackInventory`)
+- [x] Interactive trail waypoints, water springs, resting at teahouses, camping & sleeping (`CampingSystem`, `TrekInteractionDetector`)
+- [x] Mountain photography screenshot capture (`PhotographySystem`)
 
 ## Stage 3 — Motorcycle System
 - [ ] Blender-authored Himalayan adventure motorcycle model (Royal Enfield Himalayan-inspired)

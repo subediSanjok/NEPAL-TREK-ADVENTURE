@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using NepalTrek.Core;
+using NepalTrek.Trekking;
 using UnityEngine;
 
 namespace NepalTrek.World
@@ -89,6 +90,54 @@ namespace NepalTrek.World
 
             // Build a white-and-gold Nepali Stupa (Chorten) overlooking the village
             BuildStupa(root, cx - 10f, centerZ + 18f, terrain);
+
+            // Interactive Teahouse Rest Point (Stage 2)
+            BuildInteractableLandmark(root, cx + 6f, centerZ, terrain, InteractableKind.TeahouseRest,
+                villageName, "Rest by the teahouse hearth to recover and acclimatize.", new Color(0.95f, 0.65f, 0.20f));
+
+            // Mountain Water Spring (Stage 2)
+            BuildInteractableLandmark(root, cx - 7f, centerZ - 8f, terrain, InteractableKind.WaterSpring,
+                "Himalayan Stone Water Tap", "Fresh glacial spring water.", new Color(0.22f, 0.64f, 0.92f));
+
+            // Trail Signpost (Stage 2)
+            BuildInteractableLandmark(root, cx + 4.5f, centerZ + 10f, terrain, InteractableKind.TrailSignpost,
+                "Trail Signpost", "North: Ghandruk Overlook & Poon Hill · South: Pokhara Foothills", new Color(0.55f, 0.36f, 0.18f));
+        }
+
+        private void BuildInteractableLandmark(Transform parent, float x, float z, HimalayanTerrainGenerator terrain, InteractableKind kind, string title, string message, Color accentColor)
+        {
+            float y = terrain.SampleGroundHeight(x, z);
+            var go = new GameObject($"Interactable_{kind}");
+            go.transform.SetParent(parent, false);
+            go.transform.position = new Vector3(x, y, z);
+
+            Material accentMat = MaterialFactory.CreateLit($"Accent_{kind}", accentColor, 0.35f);
+            if (kind == InteractableKind.WaterSpring)
+            {
+                Material stoneMat = MaterialFactory.CreateLit("SpringStone", new Color(0.48f, 0.48f, 0.46f), 0.15f);
+                CreateBox("Basin", go.transform, new Vector3(0f, 0.35f, 0f), new Vector3(1.6f, 0.7f, 1.6f), stoneMat);
+                CreateBox("WaterSurface", go.transform, new Vector3(0f, 0.68f, 0f), new Vector3(1.25f, 0.12f, 1.25f), accentMat);
+            }
+            else if (kind == InteractableKind.TrailSignpost)
+            {
+                CreateBox("Post", go.transform, new Vector3(0f, 1.1f, 0f), new Vector3(0.18f, 2.2f, 0.18f), accentMat);
+                CreateBox("Board", go.transform, new Vector3(0f, 1.9f, 0f), new Vector3(1.5f, 0.45f, 0.12f), accentMat);
+            }
+            else
+            {
+                // Teahouse hearth / rest lantern marker
+                Material hearthMat = MaterialFactory.CreateEmissive("TeahouseHearth", accentColor, accentColor * 1.4f);
+                CreateBox("RestBench", go.transform, new Vector3(0f, 0.35f, 0f), new Vector3(2.0f, 0.45f, 0.8f), accentMat);
+                CreateBox("WarmLantern", go.transform, new Vector3(1.2f, 0.9f, 0f), new Vector3(0.32f, 0.42f, 0.32f), hearthMat);
+            }
+
+            var trigger = go.AddComponent<SphereCollider>();
+            trigger.isTrigger = true;
+            trigger.radius = 3.2f;
+            trigger.center = new Vector3(0f, 1.0f, 0f);
+
+            var point = go.AddComponent<TrekInteractablePoint>();
+            point.Configure(kind, title, message);
         }
 
         private void BuildStupa(Transform parent, float x, float z, HimalayanTerrainGenerator terrain)

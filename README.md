@@ -31,11 +31,20 @@ A 3D open-world Himalayan trekking, motorcycle exploration, and social multiplay
    **`Nepal Trek Adventure → Setup Stage 1 (URP + Build Scenes)`**
 4. Press **Play** to launch the Main Menu, then click **PLAY — STAGE 1 VALLEY**.
 
+### Stage 2 — Trekking & Survival (Implemented in `UnityProject/`)
+- Survival vitals (`TrekVitalsSystem`): Stamina, Hydration, Energy, carry weight, slope exertion, and altitude acclimatization
+- Backpack inventory (`BackpackInventory`): Spring Water, Dal Bhat Pack, Masala Tea, Yak Cheese Bar, Alpine Tent Kit, and Trekking Poles
+- Trekking poles (`P`): Visually attach to the trekker's hands and reduce uphill stamina drain by 25%
+- Interactions (`IInteractable`, `TrekInteractionDetector`, `TrekInteractablePoint`): Rest & acclimatize at village teahouses, refill water at Himalayan springs, read trail signposts (`E`)
+- Camping (`CampingSystem`): Press `C` to pitch/pack a 3D Alpine Tent and press `E` to sleep
+- Mountain Photography (`PhotographySystem`): Press `F` to capture PNG vista photos to persistent storage
+
 ### Controls (PC / Web)
-- **WASD / Arrow Keys:** Move
-- **Shift:** Sprint · **Left Alt:** Toggle Walk/Run · **Space:** Jump
-- **Mouse:** Orbit camera (click or press **Tab** to toggle cursor lock) · **Scroll Wheel:** Zoom
-- **Esc:** Pause / Main Menu
+- **WASD / Arrow Keys:** Move · **Shift:** Sprint · **Left Alt:** Walk/Run · **Space:** Jump
+- **Mouse:** Orbit camera (`Tab` toggle cursor lock) · **Scroll Wheel:** Zoom
+- **E:** Interact (Teahouse Rest / Water Spring / Signpost / Tent) · **I:** Backpack Inventory
+- **1–4:** Quick-use Water / Dal Bhat / Masala Tea / Energy Bar
+- **P:** Toggle Trekking Poles · **C:** Pitch/Pack Camp Tent · **F:** Capture Photo · **Esc:** Pause
 
 ### Documentation
 - [Development Plan](docs/DEVELOPMENT_PLAN.md)
