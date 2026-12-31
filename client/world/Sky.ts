@@ -50,9 +50,9 @@ export class Sky {
     const light = above ? dir : dir.clone().multiplyScalar(-1);
     this.sun.position.copy(focus).addScaledVector(light, 300);
     this.sun.target.position.copy(focus);
-    this.sun.intensity = above ? 0.2 + 1.5 * Math.min(1, dir.y * 2) : 0.15;
-    this.sun.color.set(above ? 0xfff0dd : 0x8aa0ff);
-    this.hemi.intensity = 0.12 + 0.6 * dl;
+    this.sun.intensity = above ? 0.55 + 1.65 * Math.min(1, dir.y * 2) : 0.25;
+    this.sun.color.set(above ? 0xfff4e2 : 0x8aa0ff);
+    this.hemi.intensity = 0.35 + 0.75 * dl;
     const sky = this.nightCol.clone().lerp(this.dayCol, dl);
     const dusk = Math.max(0, 1 - Math.abs(dl - 0.4) * 4);
     sky.lerp(this.duskCol, dusk * 0.6);

@@ -158,10 +158,12 @@ export class Props {
       const sign = textSprite([cp.name, `${alt.toLocaleString('en-US')} m`], 1.4);
       sign.position.set(cp.x, heightAt(cp.x, cp.z) + 12, cp.z);
       this.group.add(sign);
-      // beacon pillar
-      const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 60, 6), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.35, fog: false }));
-      beacon.position.set(cp.x, heightAt(cp.x, cp.z) + 30, cp.z);
-      this.group.add(beacon);
+      // beacon pillar (only on future checkpoints, never through Lukla spawn)
+      if (ci > 0) {
+        const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 60, 6), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.35, fog: false }));
+        beacon.position.set(cp.x, heightAt(cp.x, cp.z) + 30, cp.z);
+        this.group.add(beacon);
+      }
     });
   }
 

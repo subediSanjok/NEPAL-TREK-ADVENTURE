@@ -5,6 +5,7 @@ export class Input {
   wheel = 0;
   locked = false;
   enabled = true;
+  private dragging = false;
   private pressed = new Set<string>();
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -15,15 +16,21 @@ export class Input {
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => this.keys.clear());
-    canvas.addEventListener('click', () => {
+    window.addEventListener('blur', () => { this.keys.clear(); this.dragging = false; });
+    canvas.addEventListener('mousedown', (e) => {
+      if (!this.enabled) return;
+      if (e.button === 0 || e.button === 2) this.dragging = true;
+    });
+    window.addEventListener('mouseup', () => { this.dragging = false; });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('dblclick', () => {
       if (this.enabled && !this.locked) canvas.requestPointerLock?.();
     });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
     });
     window.addEventListener('mousemove', (e) => {
-      if (!this.locked) return;
+      if (!this.locked && !this.dragging) return;
       this.dx += e.movementX;
       this.dy += e.movementY;
     });

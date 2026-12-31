@@ -136,7 +136,7 @@ export class Game {
 
   private timeOfDay(): number {
     const secs = (performance.now() + this.timeOffset) / 1000;
-    return (((secs / DAY_LENGTH_S) + 0.3) % 1 + 1) % 1;
+    return (((secs / DAY_LENGTH_S) + 0.44) % 1 + 1) % 1;
   }
 
   private winText(): string {
