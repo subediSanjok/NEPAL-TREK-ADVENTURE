@@ -1,4 +1,4 @@
-using NepalTrek.UI;
+using NepalTrek.UI.Screens;
 using NepalTrek.World;
 using UnityEngine;
 
@@ -49,10 +49,10 @@ namespace NepalTrek.Core
 
             _orbitCenter = terrain.UpperVillagePosition + Vector3.up * 12f;
 
-            if (FindFirstObjectByType<MainMenuUI>() == null)
+            if (FindFirstObjectByType<AdventureMainMenuScreen>() == null)
             {
-                var uiGo = new GameObject("MainMenuUI");
-                uiGo.AddComponent<MainMenuUI>();
+                var uiGo = new GameObject("AdventureMainMenuScreen");
+                uiGo.AddComponent<AdventureMainMenuScreen>();
             }
         }
 

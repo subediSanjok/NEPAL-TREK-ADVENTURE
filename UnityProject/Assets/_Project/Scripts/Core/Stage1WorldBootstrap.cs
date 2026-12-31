@@ -7,6 +7,7 @@ using NepalTrek.NPC;
 using NepalTrek.Social;
 using NepalTrek.Trekking;
 using NepalTrek.UI;
+using NepalTrek.UI.Screens;
 using NepalTrek.Vehicles;
 using NepalTrek.World;
 using UnityEngine;
@@ -25,7 +26,7 @@ namespace NepalTrek.Core
     public class Stage1WorldBootstrap : MonoBehaviour
     {
         private TrekInputReader _input;
-        private Stage1HudUI _hud;
+        private AdventureGameplayHud _hud;
         private ThirdPersonCameraController _cameraController;
         private TrekVitalsSystem _vitals;
         private BackpackInventory _inventory;
@@ -119,7 +120,7 @@ namespace NepalTrek.Core
 
             // 7. Stage 4 & 5 — Regional Multiplayer, PlayFab Backend, Voice & Social Managers
             var servicesGo = new GameObject("OnlineServices");
-            servicesGo.AddComponent<RegionalInstanceManager>();
+            var networkMgr = servicesGo.AddComponent<RegionalInstanceManager>();
             servicesGo.AddComponent<PlayFabBackendService>();
             _voice = servicesGo.AddComponent<VoiceChatManager>();
             servicesGo.AddComponent<SocialChatManager>();
@@ -133,10 +134,10 @@ namespace NepalTrek.Core
 
             SpawnNepalNpcs(worldRoot.transform);
 
-            // 9. HUD & Event Wiring
-            var hudGo = new GameObject("Stage1HUD");
-            _hud = hudGo.AddComponent<Stage1HudUI>();
-            _hud.Initialize(controller, _terrain, cam.transform, _vitals, _inventory, detector, _missions, _weather);
+            // 9. HUD & Event Wiring (Adventure Gameplay HUD Design System)
+            var hudGo = new GameObject("AdventureGameplayHud");
+            _hud = hudGo.AddComponent<AdventureGameplayHud>();
+            _hud.Initialize(controller, _terrain, cam.transform, _vitals, _inventory, detector, _missions, _weather, _voice, networkMgr);
 
             _vitals.OnStatusMessage += msg => _hud.ShowToast(msg);
             _inventory.OnItemMessage += msg => _hud.ShowToast(msg);
