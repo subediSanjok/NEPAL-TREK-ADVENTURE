@@ -3,6 +3,7 @@ import { GAME_CONFIG } from '../config/gameConfig';
 import { heightAt } from '../world/heightmap';
 
 export type CameraStyle = 'Follow' | 'Close' | 'Cinematic';
+export type ViewPerspective = 'TPP' | 'FPP';
 
 const STYLE_PRESETS: Record<CameraStyle, { radius: number; beta: number; fov: number; heightOffset: number }> = {
   Follow: { radius: 9.2, beta: 1.20, fov: 0.92, heightOffset: 1.75 },
@@ -19,6 +20,7 @@ export class ThirdPersonCamera {
   private menuMode = true;
   private orbitAngle = 0.7;
   private style: CameraStyle = 'Follow';
+  private perspective: ViewPerspective = 'TPP';
 
   constructor(scene: Scene, canvas: HTMLCanvasElement) {
     const vc = GAME_CONFIG.villageCenter;
@@ -66,22 +68,64 @@ export class ThirdPersonCamera {
     }
   }
 
+  public getPerspective(): ViewPerspective {
+    return this.perspective;
+  }
+
+  public togglePerspective(): ViewPerspective {
+    this.perspective = this.perspective === 'TPP' ? 'FPP' : 'TPP';
+    if (!this.menuMode) {
+      if (this.perspective === 'FPP') {
+        this.camera.lowerRadiusLimit = 0.05;
+        this.camera.radius = 0.12;
+        this.camera.beta = Math.PI * 0.5;
+      } else {
+        this.camera.lowerRadiusLimit = 3.6;
+        const p = STYLE_PRESETS[this.style];
+        this.camera.radius = p.radius;
+        this.camera.beta = p.beta;
+      }
+    }
+    return this.perspective;
+  }
+
+  public setPerspective(mode: ViewPerspective): void {
+    if (this.perspective !== mode) this.togglePerspective();
+  }
+
   public snapBehind(targetPos: Vector3, facingYawRad: number, radius = 9.5, beta = 1.24): void {
     this.menuMode = false;
     this.camera.upperRadiusLimit = 28;
-    this.camera.target.set(targetPos.x, targetPos.y + 1.8, targetPos.z);
-    // In Babylon ArcRotateCamera, alpha = -PI/2 - yaw looks along +Z when yaw = 0
     this.camera.alpha = -Math.PI * 0.5 - facingYawRad;
-    this.camera.beta = beta;
-    this.camera.radius = radius;
+    if (this.perspective === 'FPP') {
+      this.camera.lowerRadiusLimit = 0.05;
+      this.camera.target.set(targetPos.x, targetPos.y + 2.25, targetPos.z);
+      this.camera.radius = 0.12;
+      this.camera.beta = Math.PI * 0.5;
+    } else {
+      this.camera.lowerRadiusLimit = 3.6;
+      this.camera.target.set(targetPos.x, targetPos.y + 1.8, targetPos.z);
+      this.camera.beta = beta;
+      this.camera.radius = radius;
+    }
   }
 
-  public update(dt: number, targetPos: Vector3, speedRatio01 = 0, sampleGroundY?: (x: number, z: number) => number): void {
+  public update(dt: number, targetPos: Vector3, speedRatio01 = 0, sampleGroundY?: (x: number, z: number) => number, fppEyeOffset?: Vector3): void {
     if (this.menuMode) {
       this.orbitAngle += dt * 0.07;
       const vc = GAME_CONFIG.villageCenter;
       this.camera.target.set(vc.x - 16, heightAt(vc.x, vc.z) + 6, vc.z);
       this.camera.alpha = this.orbitAngle;
+      return;
+    }
+
+    if (this.perspective === 'FPP') {
+      const eye = fppEyeOffset
+        ? targetPos.add(fppEyeOffset)
+        : new Vector3(targetPos.x, targetPos.y + 1.85, targetPos.z);
+      Vector3.LerpToRef(this.camera.target, eye, Math.min(1, dt * 18), this.camera.target);
+      this.camera.radius = 0.12;
+      this.camera.fov = 1.05 + speedRatio01 * 0.08;
       return;
     }
 

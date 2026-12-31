@@ -1,4 +1,5 @@
 import { AbstractEngine, Engine, Scene, Vector3, WebGPUEngine } from '@babylonjs/core';
+import { BusMusicPlayer } from '../audio/BusMusicPlayer';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
 import type { ItineraryStop, NepalRoute } from '../data/nepalRoutes';
@@ -13,6 +14,7 @@ import { MotorcycleController } from '../vehicles/MotorcycleController';
 import { altitudeAtY, heightAt } from '../world/heightmap';
 import { HimalayanWorld } from '../world/HimalayanWorld';
 import { RealRoadCorridor } from '../world/RealRoadCorridor';
+import { TrafficSystem } from '../world/TrafficSystem';
 
 /**
  * Main Babylon.js controller with:
@@ -27,6 +29,8 @@ export class GameApp {
   private scene!: Scene;
   private world!: HimalayanWorld;
   private roadCorridor!: RealRoadCorridor;
+  private traffic!: TrafficSystem;
+  private busMusic = new BusMusicPlayer();
   private player!: PlayerController;
   private bike!: MotorcycleController;
   private bus!: BusController;
@@ -38,6 +42,12 @@ export class GameApp {
   private liveGps!: LiveNavigationMap;
 
   private vehicleNameEl = document.getElementById('vehicle-name')!;
+  private busDeckEl = document.getElementById('bus-passenger-deck')!;
+  private vehicleHintEl = document.getElementById('vehicle-hint')!;
+  private fppBtnEl = document.getElementById('btn-fpp-tpp')!;
+  private musicTitleEl = document.getElementById('music-track-title')!;
+  private musicPlayBtn = document.getElementById('btn-music-play')!;
+  private destSelectEl = document.getElementById('live-dest-select') as HTMLSelectElement;
   private isPlaying = false;
   private elapsed = 0;
   private stamina = 100;
@@ -56,6 +66,7 @@ export class GameApp {
     this.scene = new Scene(this.engine);
     this.world = new HimalayanWorld(this.scene);
     this.roadCorridor = new RealRoadCorridor(this.scene, (m) => this.world.addShadowCaster(m));
+    this.traffic = new TrafficSystem(this.scene);
     this.player = new PlayerController(this.scene);
     this.bike = new MotorcycleController(this.scene, (m) => this.world.addShadowCaster(m));
     this.bus = new BusController(this.scene, (m) => this.world.addShadowCaster(m));
@@ -91,12 +102,78 @@ export class GameApp {
       if (!this.isPlaying || this.nepalMap.isVisible() || e.repeat) return;
       if (e.code === 'KeyB') this.boardBus();
       if (e.code === 'KeyK') this.mountBike();
+      if (e.code === 'KeyV') this.toggleFppTpp();
       if (e.code === 'KeyH' && this.bus.isMounted()) this.bus.honkHorn();
     });
 
+    this.fppBtnEl.addEventListener('click', () => this.toggleFppTpp());
     document.getElementById('btn-switch-bike')!.addEventListener('click', () => this.mountBike());
     document.getElementById('btn-switch-bus')!.addEventListener('click', () => this.boardBus());
     document.getElementById('btn-bus-horn')!.addEventListener('click', () => this.bus.honkHorn());
+
+    // In-Bus Music Player controls
+    const syncMusicUI = () => {
+      this.musicTitleEl.textContent = this.busMusic.getTrackLabel();
+      this.musicPlayBtn.textContent = this.busMusic.getIsPlaying() ? '⏸ Pause' : '▶ Play';
+    };
+    this.musicPlayBtn.addEventListener('click', () => {
+      this.busMusic.togglePlay();
+      syncMusicUI();
+    });
+    document.getElementById('btn-music-next')!.addEventListener('click', () => {
+      this.busMusic.nextTrack();
+      syncMusicUI();
+    });
+    document.getElementById('btn-music-prev')!.addEventListener('click', () => {
+      this.busMusic.prevTrack();
+      syncMusicUI();
+    });
+    document.getElementById('music-vol')!.addEventListener('input', (e) => {
+      this.busMusic.setVolume(Number((e.target as HTMLInputElement).value));
+    });
+    document.getElementById('input-custom-audio')!.addEventListener('change', (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (file) {
+        this.busMusic.loadCustomFile(file);
+        syncMusicUI();
+        this.controls.showToast(`Now playing in bus: ${file.name}`, 3.0);
+      }
+    });
+
+    // Live Destination Change While Travelling!
+    const DEST_PRESETS: Record<string, { name: string; lat: number; lon: number; elev: number }> = {
+      pokhara: { name: 'Pokhara Lakeside', lat: 28.2096, lon: 83.9856, elev: 822 },
+      ghandruk: { name: 'Ghandruk Village', lat: 28.3767, lon: 83.8092, elev: 1940 },
+      namche: { name: 'Namche Bazaar', lat: 27.8069, lon: 86.7140, elev: 3440 },
+      jomsom: { name: 'Jomsom Mustang', lat: 28.7806, lon: 83.7231, elev: 2743 },
+      lomanthang: { name: 'Lo Manthang', lat: 29.1833, lon: 83.9583, elev: 3840 },
+    };
+    this.destSelectEl.addEventListener('change', () => {
+      const chosen = DEST_PRESETS[this.destSelectEl.value];
+      if (!chosen || !this.activeStartStop) return;
+      this.activeDestStop = {
+        ...this.activeStartStop,
+        name: chosen.name,
+        lat: chosen.lat,
+        lon: chosen.lon,
+        elevationMeters: chosen.elev,
+      };
+      this.destinationReached = false;
+      this.halfwayAnnounced = false;
+      const startShort = this.activeStartStop.name.split('—')[0].trim();
+      this.bus.setDestinationSign(`${startShort} — ${chosen.name}`);
+      this.roadCorridor.activate(this.activeStartStop.lat, this.activeStartStop.lon, chosen.lat, chosen.lon, chosen.name);
+      if (this.bus.root.position.z > this.roadCorridor.destinationZ - 60) {
+        this.bus.root.position.set(3, 0, 20);
+      }
+      this.controls.showToast(`Destination updated to ${chosen.name}! Guruji is driving you there.`, 4.0);
+    });
+  }
+
+  private toggleFppTpp(): void {
+    const mode = this.cameraRig.togglePerspective();
+    this.fppBtnEl.textContent = `${mode} [V]`;
+    this.controls.showToast(mode === 'FPP' ? 'First-Person View (FPP) — Drag mouse to look around' : 'Third-Person View (TPP)', 2.2);
   }
 
   /**
@@ -119,6 +196,7 @@ export class GameApp {
     this.menu.hide();
     this.world.setValleyVisible(false);
     this.roadCorridor.activate(startStop.lat, startStop.lon, destStop.lat, destStop.lon, destStop.name.split('—')[0].trim());
+    this.traffic.setActive(true);
     this.liveGps.show(route);
 
     // Dismount both vehicles cleanly and park them at Kathmandu Departure Bays!
@@ -159,10 +237,15 @@ export class GameApp {
     this.player.root.parent = this.bus.seatAnchor;
     this.player.root.position.set(0, -0.75, 0);
     this.player.root.rotation.set(0, 0, 0);
-    this.vehicleNameEl.textContent = 'NEPAL TOURIST BUS';
+    this.vehicleNameEl.textContent = 'NEPAL TOURIST BUS (AUTO)';
+    this.busDeckEl.classList.remove('hidden');
+    this.vehicleHintEl.textContent = '[V] FPP/TPP · Drag Mouse Look Around · [H] Horn · [E] Exit Bus';
+    this.busMusic.play();
+    this.musicTitleEl.textContent = this.busMusic.getTrackLabel();
+    this.musicPlayBtn.textContent = '⏸ Pause';
     this.cameraRig.snapBehind(this.bus.root.position, this.bus.root.rotation.y, 16.5, 1.26);
     const destLabel = this.activeDestStop ? this.activeDestStop.name.split('—')[0].trim() : 'Pokhara';
-    this.controls.showToast(`Conductor: "Namaste! Door closed — Guruji, let's depart for ${destLabel}!" ([H] Horn · [E] Exit)`, 4.8);
+    this.controls.showToast(`Conductor: "Namaste! Guruji is driving to ${destLabel} — relax, play music, press [V] for FPP inside the bus!"`, 5.2);
   }
 
   private mountBike(): void {
@@ -174,6 +257,9 @@ export class GameApp {
     this.player.root.position.set(0, -0.78, 0);
     this.player.root.rotation.set(0, 0, 0);
     this.vehicleNameEl.textContent = 'HIMALAYAN 450 BIKE';
+    this.busDeckEl.classList.add('hidden');
+    this.busMusic.pause();
+    this.vehicleHintEl.textContent = '[W/S] Throttle/Brake · [A/D] Lean Steer · [V] FPP/TPP · [E] Park';
     this.cameraRig.snapBehind(this.bike.root.position, this.bike.root.rotation.y, 9.8, 1.26);
     this.controls.showToast('Mounted Himalayan 450 Bike! W/S Throttle · A/D Lean Steer · [E] Park & Walk', 4.0);
   }
@@ -181,6 +267,8 @@ export class GameApp {
   private exitCurrentVehicle(): void {
     if (this.bus.isMounted()) {
       this.bus.setMounted(false);
+      this.busDeckEl.classList.add('hidden');
+      this.busMusic.pause();
       this.player.root.parent = null;
       this.player.root.position.copyFrom(this.bus.getExitPosition());
       this.cameraRig.snapBehind(this.player.root.position, this.bus.root.rotation.y, 8.5, 1.28);
@@ -198,6 +286,9 @@ export class GameApp {
     this.activeStartStop = null;
     this.activeDestStop = null;
     this.roadCorridor.deactivate();
+    this.traffic.setActive(false);
+    this.busMusic.pause();
+    this.busDeckEl.classList.add('hidden');
     this.liveGps.hide();
     this.world.setValleyVisible(true);
 
@@ -263,8 +354,14 @@ export class GameApp {
       }
 
       const bikeTelemetry = this.bike.update(dt, moveInput.y, moveInput.x, isRoadTrip ? groundSampler : undefined);
-      const busTelemetry = this.bus.update(dt, moveInput.y, moveInput.x, groundSampler);
+      // Driver (Guruji) drives the bus AUTOMATICALLY — player relaxes as passenger!
+      const busTelemetry = this.bus.updateAutoDrive(dt, (z) => this.roadCorridor.roadCenterX(z), this.roadCorridor.destinationZ);
       const activeTelemetry = this.bus.isMounted() ? busTelemetry : bikeTelemetry;
+
+      if (isRoadTrip) {
+        this.roadCorridor.updateVibes(dt, this.elapsed);
+        this.traffic.update(dt, (z) => this.roadCorridor.roadCenterX(z), this.roadCorridor.destinationZ);
+      }
 
       if (this.bus.isMounted()) {
         focusPos = this.bus.root.position;
@@ -360,7 +457,17 @@ export class GameApp {
     }
 
     this.world.update(this.elapsed);
-    this.cameraRig.update(dt, focusPos, speedRatio, groundSampler);
+    // FPP Eye Offset: inside Bus passenger seat looking past Guruji, or over Bike handlebars
+    const fppOffset = this.bus.isMounted()
+      ? new Vector3(
+          Math.sin(this.bus.root.rotation.y) * 1.9 + Math.cos(this.bus.root.rotation.y) * 0.55,
+          2.28,
+          Math.cos(this.bus.root.rotation.y) * 1.9 - Math.sin(this.bus.root.rotation.y) * 0.55,
+        )
+      : this.bike.isMounted()
+        ? new Vector3(0, 1.55, 0)
+        : new Vector3(0, 1.72, 0);
+    this.cameraRig.update(dt, focusPos, speedRatio, groundSampler, fppOffset);
     this.scene.render();
   }
 

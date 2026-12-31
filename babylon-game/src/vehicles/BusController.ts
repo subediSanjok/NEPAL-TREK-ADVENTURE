@@ -327,6 +327,70 @@ export class BusController {
     }
   }
 
+  /**
+   * Autonomous Driver (Guruji) mode: smoothly drives the Nepal Tourist Bus along the right lane
+   * of the curved highway without player steering input, turning the steering wheel and braking
+   * smoothly to a stop at the Destination Arrival Plaza.
+   */
+  public updateAutoDrive(dt: number, roadCenterX: (z: number) => number, destinationZ: number): BikeTelemetry {
+    this.animTime += dt;
+    const targetDoorZ = this.mounted ? 3.9 : 2.75;
+    this.passengerDoor.position.z += (targetDoorZ - this.passengerDoor.position.z) * Math.min(1, dt * 6);
+    this.conductorWaveArm.rotation.z = this.mounted ? 0.1 : 0.45 + Math.sin(this.animTime * 5.2) * 0.42;
+
+    if (this.mounted) {
+      const distLeft = destinationZ - this.root.position.z;
+      const cruiseSpeed = distLeft > 55 ? 14.5 : distLeft > 6 ? Math.max(3.2, (distLeft / 55) * 14.5) : 0;
+
+      if (this.speed < cruiseSpeed) this.speed = Math.min(cruiseSpeed, this.speed + 5.5 * dt);
+      else this.speed = Math.max(cruiseSpeed, this.speed - 9.0 * dt);
+
+      const lookAheadZ = Math.min(destinationZ + 5, this.root.position.z + 14);
+      const laneTargetX = distLeft < 28 ? 0 : roadCenterX(lookAheadZ) + 3.0;
+      const dx = laneTargetX - this.root.position.x;
+      const dz = Math.max(2, lookAheadZ - this.root.position.z);
+      const desiredYaw = Math.atan2(dx, dz);
+
+      let yawDiff = desiredYaw - this.root.rotation.y;
+      yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
+      const steerAmt = Math.max(-1, Math.min(1, yawDiff * 2.2));
+
+      if (this.speed > 0.1) {
+        this.root.rotation.y += yawDiff * Math.min(1, dt * 2.8);
+        this.root.position.x += Math.sin(this.root.rotation.y) * this.speed * dt;
+        this.root.position.z += Math.cos(this.root.rotation.y) * this.speed * dt;
+        this.root.position.y = 0;
+        this.fuel = Math.max(0, this.fuel - this.speed * dt * 0.0022);
+      }
+
+      this.bodyGroup.rotation.z += (-steerAmt * 0.045 - this.bodyGroup.rotation.z) * Math.min(1, dt * 6);
+      this.frontLeftWheel.rotation.y = steerAmt * 0.42;
+      this.frontRightWheel.rotation.y = steerAmt * 0.42;
+      this.steeringWheel.rotation.y = -steerAmt * 1.4;
+
+      const spin = (this.speed / 0.52) * dt;
+      this.frontLeftWheel.getChildMeshes().forEach((m) => (m.rotation.x += spin));
+      this.frontRightWheel.getChildMeshes().forEach((m) => (m.rotation.x += spin));
+      this.rearWheels.forEach((w) => w.getChildMeshes().forEach((m) => (m.rotation.x += spin)));
+
+      if (this.osc && this.gain && this.audioCtx) {
+        const r = Math.min(1, this.speed / this.maxSpeed);
+        this.osc.frequency.setTargetAtTime(34 + r * 52, this.audioCtx.currentTime, 0.1);
+        this.gain.gain.setTargetAtTime(0.055 + r * 0.06, this.audioCtx.currentTime, 0.12);
+      }
+    }
+
+    const speedKmh = Math.abs(this.speed) * 3.6;
+    const gear = speedKmh < 2 ? 'P' : String(Math.min(6, Math.ceil(speedKmh / 12)));
+    return {
+      mounted: this.mounted,
+      speedKmh,
+      gear,
+      fuelLiters: this.fuel,
+      maxFuelLiters: this.maxFuel,
+    };
+  }
+
   public update(dt: number, throttle: number, steer: number, sampleGroundY: (x: number, z: number) => number): BikeTelemetry {
     this.animTime += dt;
 

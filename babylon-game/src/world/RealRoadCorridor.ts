@@ -26,6 +26,8 @@ export class RealRoadCorridor {
   private destLat = 28.2096;
   private destLon = 83.9856;
   private destBannerMat: StandardMaterial | null = null;
+  private clouds: Mesh[] = [];
+  private flags: { mesh: Mesh; phase: number }[] = [];
 
   constructor(private scene: Scene, addShadow?: (m: Mesh) => void) {
     this.root = new TransformNode('realRoadCorridorRoot', scene);
@@ -254,6 +256,66 @@ export class RealRoadCorridor {
     arrivalPad.position.set(0, 0.04, this.destinationZ + 4);
     arrivalPad.parent = this.root;
     arrivalPad.material = bayGreen;
+
+    // 7. Natural Himalayan Vibes: Shimmering Roadside Mountain River, Drifting Clouds & Highway Prayer Flags
+    const riverMat = new StandardMaterial('highwayRiverMat', this.scene);
+    riverMat.diffuseColor = new Color3(0.10, 0.42, 0.62);
+    riverMat.specularColor = new Color3(0.8, 0.9, 1.0);
+    riverMat.alpha = 0.88;
+    const river = MeshBuilder.CreateGround('trishuliRiver', { width: 28, height: 900, subdivisions: 2 }, this.scene);
+    river.position.set(-48, -0.02, 420);
+    river.parent = this.root;
+    river.material = riverMat;
+
+    const cloudMat = new StandardMaterial('himalayanCloudMat', this.scene);
+    cloudMat.emissiveColor = new Color3(0.95, 0.97, 1.0);
+    cloudMat.alpha = 0.72;
+    cloudMat.disableLighting = true;
+    for (let i = 0; i < 16; i++) {
+      const c = MeshBuilder.CreateSphere(`cloud_${i}`, { diameterX: 34 + (i % 4) * 14, diameterY: 7, diameterZ: 22 }, this.scene);
+      c.position.set(((i * 73) % 320) - 160, 68 + (i % 3) * 14, 40 + i * 52);
+      c.parent = this.root;
+      c.material = cloudMat;
+      this.clouds.push(c);
+    }
+
+    const flagCols = [
+      new Color3(0.16, 0.44, 0.80),
+      new Color3(0.95, 0.95, 0.95),
+      new Color3(0.80, 0.19, 0.18),
+      new Color3(0.20, 0.56, 0.32),
+      new Color3(0.92, 0.74, 0.18),
+    ];
+    const flagMats = flagCols.map((col, idx) => {
+      const m = new StandardMaterial(`hwFlag_${idx}`, this.scene);
+      m.diffuseColor = col;
+      m.backFaceCulling = false;
+      return m;
+    });
+    for (let z = 120; z < this.destinationZ - 40; z += 180) {
+      const cx = this.roadCenterX(z);
+      for (let i = 0; i < 10; i++) {
+        const t = (i + 0.5) / 10;
+        const fx = cx - 9 + t * 18;
+        const fy = 7.4 - Math.sin(t * Math.PI) * 0.9;
+        const fl = MeshBuilder.CreatePlane(`hwFlag_${z}_${i}`, { width: 1.0, height: 0.7 }, this.scene);
+        fl.position.set(fx, fy, z);
+        fl.parent = this.root;
+        fl.material = flagMats[i % flagMats.length];
+        this.flags.push({ mesh: fl, phase: i * 0.5 + z * 0.01 });
+      }
+    }
+  }
+
+  public updateVibes(dt: number, elapsed: number): void {
+    if (!this.active) return;
+    for (const c of this.clouds) {
+      c.position.x += dt * 1.4;
+      if (c.position.x > 190) c.position.x = -190;
+    }
+    for (const f of this.flags) {
+      f.mesh.rotation.x = Math.sin(elapsed * 3.4 + f.phase) * 0.3;
+    }
   }
 
   private updateBannerTexture(destName: string): void {

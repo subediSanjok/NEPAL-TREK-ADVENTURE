@@ -773,3 +773,63 @@ body {
     height: 130px;
   }
 }
+
+/* In-Bus Auto-Drive Deck, Destination Selector & Music Player */
+.bus-deck {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bus-auto-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #6ef2a5;
+}
+
+.dest-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.dest-picker-row select {
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #17241f;
+  color: #fff;
+  border: 1px solid rgba(229, 180, 75, 0.45);
+  font-size: 11px;
+}
+
+.music-box {
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(23, 36, 31, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.music-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.music-controls {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
