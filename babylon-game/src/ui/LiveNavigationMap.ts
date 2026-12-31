@@ -1,5 +1,4 @@
 import type { NepalRoute } from '../data/nepalRoutes';
-import type { MapBaseLayer } from './NepalWorldMap';
 
 const LIVE_TILE_URLS: Record<'streets' | 'satellite' | 'topo', (z: number, x: number, y: number) => string> = {
   streets: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,

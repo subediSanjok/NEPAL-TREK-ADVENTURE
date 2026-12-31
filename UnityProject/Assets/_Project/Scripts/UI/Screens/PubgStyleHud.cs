@@ -1,0 +1,588 @@
+using System;
+using NepalTrek.Character;
+using NepalTrek.Core;
+using NepalTrek.Gameplay;
+using NepalTrek.Networking;
+using NepalTrek.Social;
+using NepalTrek.Trekking;
+using NepalTrek.UI.DesignSystem;
+using NepalTrek.Vehicles;
+using NepalTrek.World;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace NepalTrek.UI.Screens
+{
+    /// <summary>
+    /// PUBG-style gameplay HUD for Nepal Trek Adventure (uGUI, built at runtime).
+    /// Layout follows battle-royale HUD habits:
+    ///   Top-left      : level badge, name, NPR, stamina
+    ///   Top-center    : compass strip (heading + cardinal point) and current objective
+    ///   Top-right     : square mini-map with corner marks
+    ///   Bottom-center : health / boost bars (hydration, energy, stamina)
+    ///   Bottom-right  : vehicle card (speed, gear, fuel) when riding
+    ///   Center        : interaction prompt and toast message
+    ///
+    /// It replaces AdventureGameplayHud when you want the PUBG look. The public API
+    /// (Initialize, SetActiveMotorcycle, ShowToast, TogglePause, ToggleInventory,
+    /// IsPaused, IsAnyMenuOpen) matches so the HUD can be swapped in one line in
+    /// Stage1WorldBootstrap.cs:
+    ///   _hud = hudGo.AddComponent&lt;PubgStyleHud&gt;();
+    /// </summary>
+    public class PubgStyleHud : MonoBehaviour
+    {
+        // PUBG-like palette. Change these to re-skin the HUD.
+        private static readonly Color Panel = new Color(0.045f, 0.055f, 0.065f, 0.78f);
+        private static readonly Color PanelStrong = new Color(0.03f, 0.04f, 0.05f, 0.9f);
+        private static readonly Color Accent = new Color(0.95f, 0.66f, 0.0f, 1f);
+        private static readonly Color AccentText = new Color(0.06f, 0.07f, 0.08f, 1f);
+        private static readonly Color TextMain = new Color(0.96f, 0.96f, 0.96f, 1f);
+        private static readonly Color TextMuted = new Color(0.66f, 0.69f, 0.72f, 1f);
+        private static readonly Color Danger = new Color(0.84f, 0.27f, 0.25f, 1f);
+        private static readonly Color Success = new Color(0.37f, 0.77f, 0.42f, 1f);
+
+        private TrekkerController _trekker;
+        private HimalayanTerrainGenerator _terrain;
+        private Transform _cameraTransform;
+        private TrekVitalsSystem _vitals;
+        private BackpackInventory _inventory;
+        private TrekInteractionDetector _detector;
+        private MissionAndProgressionSystem _missions;
+        private DynamicWeatherSystem _weather;
+        private VoiceChatManager _voice;
+        private RegionalInstanceManager _network;
+        private MotorcycleController _activeBike;
+
+        private Text _profileText;
+        private Text _moneyText;
+        private Image _staminaTopBar;
+        private Text _compassText;
+        private Text _objectiveTitle;
+        private Text _objectiveDist;
+        private RectTransform _minimapPlayerArrow;
+        private Image _healthBar;
+        private Image _boostBar;
+        private Image _hydrationBar;
+        private Image _energyBar;
+        private Text _promptText;
+        private Text _promptKeyText;
+        private GameObject _promptRoot;
+        private Text _toastText;
+        private float _toastTimer;
+
+        private GameObject _vehiclePanel;
+        private Text _vehicleSpeedText;
+        private Text _vehicleGearText;
+        private Image _vehicleFuelBar;
+
+        private GameObject _pauseOverlay;
+        private GameObject _inventoryOverlay;
+        private Text _inventoryBody;
+        private bool _isPaused;
+        private bool _isInventoryOpen;
+
+        public bool IsPaused => _isPaused;
+        public bool IsAnyMenuOpen => _isPaused || _isInventoryOpen;
+
+        public void Initialize(
+            TrekkerController trekker,
+            HimalayanTerrainGenerator terrain,
+            Transform cameraTransform,
+            TrekVitalsSystem vitals,
+            BackpackInventory inventory,
+            TrekInteractionDetector detector,
+            MissionAndProgressionSystem missions,
+            DynamicWeatherSystem weather,
+            VoiceChatManager voice = null,
+            RegionalInstanceManager network = null)
+        {
+            _trekker = trekker;
+            _terrain = terrain;
+            _cameraTransform = cameraTransform;
+            _vitals = vitals;
+            _inventory = inventory;
+            _detector = detector;
+            _missions = missions;
+            _weather = weather;
+            _voice = voice;
+            _network = network;
+
+            BuildHud();
+
+            if (_inventory != null)
+            {
+                _inventory.OnInventoryChanged += RefreshInventory;
+                RefreshInventory();
+            }
+        }
+
+        public void SetActiveMotorcycle(MotorcycleController bike)
+        {
+            _activeBike = bike;
+            if (_vehiclePanel != null) _vehiclePanel.SetActive(bike != null);
+        }
+
+        public void ShowToast(string message, float duration = 3.5f)
+        {
+            if (_toastText == null) return;
+            _toastText.text = message;
+            _toastText.gameObject.SetActive(true);
+            _toastTimer = duration;
+        }
+
+        public void TogglePause()
+        {
+            if (_isInventoryOpen) ToggleInventory();
+            _isPaused = !_isPaused;
+            if (_pauseOverlay != null) _pauseOverlay.SetActive(_isPaused);
+            SyncCursorAndMovement();
+        }
+
+        public void ToggleInventory()
+        {
+            if (_isPaused) return;
+            _isInventoryOpen = !_isInventoryOpen;
+            if (_inventoryOverlay != null) _inventoryOverlay.SetActive(_isInventoryOpen);
+            if (_isInventoryOpen) RefreshInventory();
+            SyncCursorAndMovement();
+        }
+
+        private void SyncCursorAndMovement()
+        {
+            bool open = IsAnyMenuOpen;
+            Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
+            Cursor.visible = open;
+            if (_trekker != null) _trekker.SetMovementLocked(open);
+        }
+
+        private void Update()
+        {
+            if (_trekker == null || _terrain == null) return;
+
+            int lvl = _missions != null ? _missions.PlayerLevel : 1;
+            int npr = _missions != null ? _missions.CurrencyNpr : 2500;
+            string name = GameManager.Instance != null ? GameManager.Instance.PlayerDisplayName : "Trekker";
+            _profileText.text = name.ToUpperInvariant() + "  ·  LVL " + lvl;
+            _moneyText.text = "NPR " + npr.ToString("N0");
+
+            if (_vitals != null)
+            {
+                _staminaTopBar.fillAmount = Mathf.Clamp01(_vitals.Stamina / 100f);
+                _boostBar.fillAmount = Mathf.Clamp01(_vitals.Stamina / 100f);
+                _hydrationBar.fillAmount = Mathf.Clamp01(_vitals.Hydration / 100f);
+                _energyBar.fillAmount = Mathf.Clamp01(_vitals.Energy / 100f);
+                bool healthy = _vitals.Hydration > 0f && _vitals.Energy > 0f;
+                _healthBar.fillAmount = Mathf.MoveTowards(_healthBar.fillAmount, healthy ? 1f : 0.45f, Time.deltaTime * 0.5f);
+            }
+
+            // Compass + objective
+            float yaw = _cameraTransform != null ? (_cameraTransform.eulerAngles.y % 360f + 360f) % 360f : 0f;
+            _compassText.text = GetCardinal(yaw) + "  " + Mathf.RoundToInt(yaw).ToString("000") + "°";
+
+            if (_missions != null)
+            {
+                _objectiveTitle.text = _missions.GetActiveObjectiveSummary().Replace("Mission: ", string.Empty).ToUpperInvariant();
+                float dist = Vector3.Distance(_trekker.transform.position, _terrain.UpperVillagePosition);
+                float alt = _terrain.GetAltitudeMeters(_trekker.transform.position.y);
+                _objectiveDist.text = Mathf.RoundToInt(dist) + " m  ·  ALT " + Mathf.RoundToInt(alt).ToString("N0") + " m";
+            }
+
+            // Mini-map player arrow
+            if (_minimapPlayerArrow != null && _terrain.TerrainWidth > 0f && _terrain.TerrainLength > 0f)
+            {
+                float nx = Mathf.Clamp01(_trekker.transform.position.x / _terrain.TerrainWidth);
+                float nz = Mathf.Clamp01(_trekker.transform.position.z / _terrain.TerrainLength);
+                _minimapPlayerArrow.anchoredPosition = new Vector2((nx - 0.5f) * 140f, (nz - 0.5f) * 140f);
+                _minimapPlayerArrow.localRotation = Quaternion.Euler(0f, 0f, -yaw);
+            }
+
+            // Interaction prompt
+            string prompt = _detector != null ? _detector.CurrentPrompt : string.Empty;
+            if (_promptRoot != null)
+            {
+                bool show = !string.IsNullOrEmpty(prompt) && !IsAnyMenuOpen;
+                _promptRoot.SetActive(show);
+                if (show)
+                {
+                    SplitPrompt(prompt, out string key, out string text);
+                    _promptKeyText.text = key;
+                    _promptText.text = text;
+                }
+            }
+
+            // Vehicle card
+            if (_activeBike != null && _vehicleSpeedText != null)
+            {
+                float spd = _activeBike.SpeedKmh;
+                string gear = spd < 2f ? "N" : Mathf.Clamp(Mathf.CeilToInt(spd / 16f), 1, 5).ToString();
+                _vehicleSpeedText.text = Mathf.RoundToInt(spd).ToString();
+                _vehicleGearText.text = "HIMALAYAN 450  ·  GEAR " + gear;
+                _vehicleFuelBar.fillAmount = Mathf.Clamp01(_activeBike.FuelLiters / Mathf.Max(1f, _activeBike.MaxFuelLiters));
+            }
+
+            if (_toastTimer > 0f)
+            {
+                _toastTimer -= Time.deltaTime;
+                if (_toastTimer <= 0f && _toastText != null) _toastText.gameObject.SetActive(false);
+            }
+        }
+
+        private static void SplitPrompt(string prompt, out string key, out string text)
+        {
+            // Turns "[E] Board bus" into key "E" and text "Board bus".
+            if (prompt.StartsWith("[") && prompt.IndexOf(']') > 1)
+            {
+                int end = prompt.IndexOf(']');
+                key = prompt.Substring(1, end - 1);
+                text = prompt.Substring(end + 1).Trim();
+            }
+            else
+            {
+                key = "E";
+                text = prompt;
+            }
+        }
+
+        private void RefreshInventory()
+        {
+            if (_inventory == null || _inventoryBody == null) return;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("CARRY WEIGHT: " + _inventory.TotalWeightKg.ToString("0.0") + " kg");
+            sb.AppendLine();
+            for (int i = 0; i < _inventory.Items.Count; i++)
+            {
+                TrekItemStack it = _inventory.Items[i];
+                sb.AppendLine("• " + it.DisplayName + "  x" + it.Quantity + "  —  " + it.Description);
+            }
+            _inventoryBody.text = sb.ToString();
+        }
+
+        private void OnDestroy()
+        {
+            if (_inventory != null) _inventory.OnInventoryChanged -= RefreshInventory;
+        }
+
+        // ---------- layout ----------
+
+        private RectTransform BuildRoot()
+        {
+            var canvasGo = new GameObject("PubgStyleHudCanvas");
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 5;
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
+            canvasGo.AddComponent<GraphicRaycaster>();
+            return canvasGo.GetComponent<RectTransform>();
+        }
+
+        private void BuildHud()
+        {
+            RectTransform root = BuildRoot();
+
+            // TOP-LEFT: player card
+            RectTransform topLeft = Panel("PlayerCard", root, Panel);
+            Anchor(topLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(24f, -24f), new Vector2(330f, 96f));
+            // Accent bar on the left edge
+            RectTransform edge = Panel("Edge", topLeft, Accent);
+            edge.anchorMin = new Vector2(0f, 0f);
+            edge.anchorMax = new Vector2(0f, 1f);
+            edge.pivot = new Vector2(0f, 0.5f);
+            edge.sizeDelta = new Vector2(4f, 0f);
+            edge.anchoredPosition = Vector2.zero;
+
+            Text lvlBadge = Label("LevelBadge", topLeft, "LVL 1", 18, FontStyle.Bold, AccentText, TextAnchor.MiddleCenter);
+            Place(lvlBadge.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(78f, 26f));
+            RectTransform badgeBg = Panel("LevelBadgeBg", topLeft, Accent);
+            Place(badgeBg, new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(78f, 26f));
+            badgeBg.SetAsFirstSibling();
+            lvlBadge.rectTransform.SetAsLastSibling();
+
+            _profileText = Label("Profile", topLeft, "TREKKER  ·  LVL 1", 16, FontStyle.Bold, TextMain, TextAnchor.MiddleLeft);
+            Place(_profileText.rectTransform, new Vector2(0f, 1f), new Vector2(106f, -14f), new Vector2(216f, 26f));
+
+            _moneyText = Label("Money", topLeft, "NPR 2,500", 15, FontStyle.Bold, Accent, TextAnchor.MiddleLeft);
+            Place(_moneyText.rectTransform, new Vector2(0f, 1f), new Vector2(106f, -40f), new Vector2(216f, 22f));
+
+            _staminaTopBar = Bar("StaminaBar", topLeft, new Vector2(18f, -72f), new Vector2(296f, 6f), Success);
+
+            // TOP-CENTER: compass + objective
+            RectTransform compass = Panel("Compass", root, PanelStrong);
+            Anchor(compass, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(520f, 66f));
+            _compassText = Label("CompassText", compass, "N  000°", 22, FontStyle.Bold, Accent, TextAnchor.MiddleCenter);
+            Stretch(_compassText.rectTransform);
+
+            RectTransform objective = Panel("Objective", root, Panel);
+            Anchor(objective, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(520f, 64f));
+            RectTransform objTop = Panel("ObjTopLine", objective, Accent);
+            objTop.anchorMin = new Vector2(0f, 1f);
+            objTop.anchorMax = new Vector2(1f, 1f);
+            objTop.pivot = new Vector2(0.5f, 1f);
+            objTop.sizeDelta = new Vector2(0f, 3f);
+            objTop.anchoredPosition = Vector2.zero;
+
+            _objectiveTitle = Label("ObjTitle", objective, "CURRENT ADVENTURE", 17, FontStyle.Bold, TextMain, TextAnchor.MiddleCenter);
+            Place(_objectiveTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(496f, 26f));
+            _objectiveDist = Label("ObjDist", objective, "0 m", 14, FontStyle.Bold, Accent, TextAnchor.MiddleCenter);
+            Place(_objectiveDist.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(496f, 22f));
+
+            // TOP-RIGHT: square mini-map + corner marks
+            RectTransform miniFrame = Panel("MiniMapFrame", root, PanelStrong);
+            Anchor(miniFrame, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -24f), new Vector2(180f, 180f));
+            AddCornerMarks(miniFrame);
+
+            var mapGo = new GameObject("MiniMapTexture");
+            mapGo.transform.SetParent(miniFrame, false);
+            var raw = mapGo.AddComponent<RawImage>();
+            raw.texture = GenerateMiniMapTexture();
+            RectTransform mrt = raw.rectTransform;
+            mrt.anchorMin = Vector2.zero;
+            mrt.anchorMax = Vector2.one;
+            mrt.offsetMin = new Vector2(6f, 6f);
+            mrt.offsetMax = new Vector2(-6f, -6f);
+
+            var arrowGo = new GameObject("PlayerArrow");
+            arrowGo.transform.SetParent(miniFrame, false);
+            var arrowImg = arrowGo.AddComponent<Image>();
+            arrowImg.color = Accent;
+            _minimapPlayerArrow = arrowImg.rectTransform;
+            _minimapPlayerArrow.anchorMin = new Vector2(0.5f, 0.5f);
+            _minimapPlayerArrow.anchorMax = new Vector2(0.5f, 0.5f);
+            _minimapPlayerArrow.pivot = new Vector2(0.5f, 0.5f);
+            _minimapPlayerArrow.sizeDelta = new Vector2(12f, 16f);
+
+            // BOTTOM-CENTER: PUBG-style health + boost bars
+            RectTransform vitals = Panel("VitalsBar", root, Panel);
+            Anchor(vitals, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 26f), new Vector2(520f, 62f));
+            _boostBar = Bar("BoostBar", vitals, new Vector2(14f, -10f), new Vector2(492f, 5f), Accent);
+            _healthBar = Bar("HealthBar", vitals, new Vector2(14f, -20f), new Vector2(492f, 14f), TextMain);
+            _hydrationBar = Bar("HydrationBar", vitals, new Vector2(14f, -40f), new Vector2(242f, 6f), new Color(0.28f, 0.70f, 0.96f, 1f));
+            _energyBar = Bar("EnergyBar", vitals, new Vector2(264f, -40f), new Vector2(242f, 6f), new Color(0.96f, 0.66f, 0.22f, 1f));
+
+            // BOTTOM-RIGHT: vehicle card
+            RectTransform vehicle = Panel("VehicleCard", root, Panel);
+            Anchor(vehicle, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 24f), new Vector2(280f, 130f));
+            _vehiclePanel = vehicle.gameObject;
+            _vehicleGearText = Label("VehicleGear", vehicle, "HIMALAYAN 450  ·  GEAR N", 13, FontStyle.Bold, TextMuted, TextAnchor.MiddleLeft);
+            Place(_vehicleGearText.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -10f), new Vector2(250f, 20f));
+            _vehicleSpeedText = Label("VehicleSpeed", vehicle, "0", 54, FontStyle.Bold, TextMain, TextAnchor.MiddleLeft);
+            Place(_vehicleSpeedText.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -30f), new Vector2(130f, 58f));
+            Text unit = Label("VehicleUnit", vehicle, "km/h", 15, FontStyle.Bold, TextMuted, TextAnchor.LowerLeft);
+            Place(unit.rectTransform, new Vector2(0f, 1f), new Vector2(140f, -68f), new Vector2(80f, 24f));
+            _vehicleFuelBar = Bar("VehicleFuel", vehicle, new Vector2(16f, 14f), new Vector2(248f, 6f), Accent);
+            _vehiclePanel.SetActive(false);
+
+            // CENTER: prompt (key box + text) and toast
+            RectTransform prompt = Panel("Prompt", root, PanelStrong);
+            Anchor(_promptRoot = prompt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -176f), new Vector2(430f, 46f));
+            RectTransform keyBg = Panel("PromptKeyBg", prompt, Accent);
+            Place(keyBg, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(34f, 30f));
+            keyBg.pivot = new Vector2(0f, 0.5f);
+            _promptKeyText = Label("PromptKey", prompt, "E", 18, FontStyle.Bold, AccentText, TextAnchor.MiddleCenter);
+            Place(_promptKeyText.rectTransform, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(34f, 30f));
+            _promptKeyText.rectTransform.pivot = new Vector2(0f, 0.5f);
+            _promptText = Label("PromptText", prompt, "", 18, FontStyle.Bold, TextMain, TextAnchor.MiddleLeft);
+            Place(_promptText.rectTransform, new Vector2(0f, 0.5f), new Vector2(56f, 0f), new Vector2(362f, 34f));
+            _promptText.rectTransform.pivot = new Vector2(0f, 0.5f);
+            prompt.gameObject.SetActive(false);
+
+            RectTransform toast = Panel("Toast", root, PanelStrong);
+            Anchor(toast, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 250f), new Vector2(900f, 48f));
+            _toastText = Label("ToastText", toast, "", 20, FontStyle.Bold, TextMain, TextAnchor.MiddleCenter);
+            Stretch(_toastText.rectTransform);
+            toast.gameObject.SetActive(false);
+
+            BuildInventoryOverlay(root);
+            BuildPauseOverlay(root);
+        }
+
+        private void BuildInventoryOverlay(RectTransform parent)
+        {
+            RectTransform panel = Panel("InventoryOverlay", parent, PanelStrong);
+            Anchor(panel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(640f, 440f));
+            _inventoryOverlay = panel.gameObject;
+
+            Text title = Label("Title", panel, "TREKKING BACKPACK", 26, FontStyle.Bold, Accent, TextAnchor.MiddleCenter);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -18f), new Vector2(580f, 40f));
+
+            _inventoryBody = Label("Body", panel, "", 18, FontStyle.Normal, TextMain, TextAnchor.UpperLeft);
+            Place(_inventoryBody.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -70f), new Vector2(560f, 270f));
+
+            Button close = CreateButton("CloseInventory", panel, "CLOSE [I]", Panel, ToggleInventory);
+            Place(close.GetComponent<RectTransform>(), new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(200f, 44f));
+            _inventoryOverlay.SetActive(false);
+        }
+
+        private void BuildPauseOverlay(RectTransform parent)
+        {
+            RectTransform overlay = Panel("PauseOverlay", parent, new Color(0.02f, 0.025f, 0.03f, 0.88f));
+            overlay.anchorMin = Vector2.zero;
+            overlay.anchorMax = Vector2.one;
+            overlay.offsetMin = Vector2.zero;
+            overlay.offsetMax = Vector2.zero;
+            _pauseOverlay = overlay.gameObject;
+
+            Text title = Label("PauseTitle", overlay, "PAUSED", 42, FontStyle.Bold, TextMain, TextAnchor.MiddleCenter);
+            Place(title.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 140f), new Vector2(600f, 60f));
+
+            Button resume = CreateButton("Resume", overlay, "RESUME", Accent, TogglePause, AccentText);
+            Place(resume.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(300f, 50f));
+
+            Button menu = CreateButton("Menu", overlay, "MAIN MENU", Panel, () => SceneLoader.LoadMainMenu());
+            Place(menu.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, -24f), new Vector2(300f, 50f));
+
+            Button quit = CreateButton("Quit", overlay, "QUIT GAME", Danger, SceneLoader.QuitApplication);
+            Place(quit.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0f, -88f), new Vector2(300f, 50f));
+
+            _pauseOverlay.SetActive(false);
+        }
+
+        // ---------- uGUI helpers ----------
+
+        private static RectTransform Panel(string name, Transform parent, Color color)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var img = go.AddComponent<Image>();
+            img.color = color;
+            var rt = go.GetComponent<RectTransform>();
+            rt.localScale = Vector3.one;
+            return rt;
+        }
+
+        private static RectTransform Panel(string name, Transform parent, Color color, Vector2 anchorMin, Vector2 anchorMax)
+        {
+            RectTransform rt = Panel(name, parent, color);
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            return rt;
+        }
+
+        private static Text Label(string name, Transform parent, string text, int size, FontStyle style, Color color, TextAnchor align)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var txt = go.AddComponent<Text>();
+            txt.text = text;
+            txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            txt.fontSize = size;
+            txt.fontStyle = style;
+            txt.color = color;
+            txt.alignment = align;
+            txt.horizontalOverflow = HorizontalWrapMode.Wrap;
+            txt.verticalOverflow = VerticalWrapMode.Overflow;
+            var shadow = go.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.6f);
+            shadow.effectDistance = new Vector2(1f, -1f);
+            return txt;
+        }
+
+        private static Button CreateButton(string name, Transform parent, string label, Color bg, UnityEngine.Events.UnityAction onClick, Color? textColor = null)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var img = go.AddComponent<Image>();
+            img.color = bg;
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = img;
+            if (onClick != null) btn.onClick.AddListener(onClick);
+            Text txt = Label("Label", go.transform, label, 19, FontStyle.Bold, textColor ?? TextMain, TextAnchor.MiddleCenter);
+            Stretch(txt.rectTransform);
+            return btn;
+        }
+
+        private static Image Bar(string name, Transform parent, Vector2 posFromTopLeft, Vector2 size, Color fill)
+        {
+            RectTransform bg = Panel(name + "Bg", parent, new Color(1f, 1f, 1f, 0.14f));
+            Place(bg, new Vector2(0f, 1f), posFromTopLeft, size);
+
+            var fillGo = new GameObject(name);
+            fillGo.transform.SetParent(bg, false);
+            var img = fillGo.AddComponent<Image>();
+            img.color = fill;
+            img.type = Image.Type.Filled;
+            img.fillMethod = Image.FillMethod.Horizontal;
+            img.fillAmount = 1f;
+            Stretch(img.rectTransform);
+            return img;
+        }
+
+        private static void Stretch(RectTransform rt)
+        {
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+        }
+
+        private static void Anchor(RectTransform rt, Vector2 anchorMin, Vector2 anchorMax, Vector2 pos, Vector2 size)
+        {
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.pivot = anchorMin;
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+        }
+
+        private static void Place(RectTransform rt, Vector2 anchor, Vector2 pos, Vector2 size)
+        {
+            rt.anchorMin = anchor;
+            rt.anchorMax = anchor;
+            rt.pivot = anchor;
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+        }
+
+        private static void AddCornerMarks(RectTransform frame)
+        {
+            Vector2[] anchors = { new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 0f), new Vector2(1f, 0f) };
+            for (int i = 0; i < anchors.Length; i++)
+            {
+                Vector2 a = anchors[i];
+                RectTransform h = Panel("CornerH" + i, frame, Accent);
+                RectTransform v = Panel("CornerV" + i, frame, Accent);
+                h.anchorMin = h.anchorMax = a;
+                v.anchorMin = v.anchorMax = a;
+                h.anchoredPosition = v.anchoredPosition = a;
+                h.pivot = v.pivot = a;
+                bool left = a.x < 0.5f;
+                bool top = a.y > 0.5f;
+                h.sizeDelta = new Vector2(14f, 2f);
+                v.sizeDelta = new Vector2(2f, 14f);
+                h.anchoredPosition += new Vector2(left ? 0f : 0f, top ? 0f : 0f);
+            }
+        }
+
+        private Texture2D GenerateMiniMapTexture()
+        {
+            const int sz = 128;
+            var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
+            for (int y = 0; y < sz; y++)
+            {
+                float wz = ((float)y / (sz - 1)) * _terrain.TerrainLength;
+                for (int x = 0; x < sz; x++)
+                {
+                    float wx = ((float)x / (sz - 1)) * _terrain.TerrainWidth;
+                    float h = _terrain.SampleGroundHeight(wx, wz) / 160f;
+                    bool onTrail = _terrain.DistanceToTrail(wx, wz) < 8f;
+                    Color c = onTrail
+                        ? new Color(0.95f, 0.66f, 0.0f)
+                        : Color.Lerp(new Color(0.14f, 0.24f, 0.16f), new Color(0.72f, 0.76f, 0.80f), h);
+                    tex.SetPixel(x, y, c);
+                }
+            }
+            tex.Apply();
+            return tex;
+        }
+
+        private static string GetCardinal(float yaw)
+        {
+            string[] dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+            return dirs[Mathf.RoundToInt(yaw / 45f) % 8];
+        }
+    }
+}

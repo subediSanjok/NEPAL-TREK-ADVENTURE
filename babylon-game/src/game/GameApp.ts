@@ -8,6 +8,7 @@ import { PlayerController } from '../player/PlayerController';
 import { PlayerDataService } from '../services/PlayerDataService';
 import { LiveNavigationMap } from '../ui/LiveNavigationMap';
 import { MainMenu } from '../ui/MainMenu';
+import { applyUiConfig, loadGameConfig } from '../ui/UiConfig';
 import { MobileControls } from '../ui/MobileControls';
 import { NepalWorldMap, type TripVehicleChoice } from '../ui/NepalWorldMap';
 import { BusController } from '../vehicles/BusController';
@@ -57,6 +58,7 @@ export class GameApp {
   private activeDestStop: ItineraryStop | null = null;
   private destinationReached = false;
   private halfwayAnnounced = false;
+  private activeTripId: string | null = null;
 
   public async start(canvas: HTMLCanvasElement): Promise<void> {
     const { engine, label } = await this.createBestEngine(canvas);
@@ -80,7 +82,11 @@ export class GameApp {
       if (this.nepalMap.isVisible()) this.nepalMap.close();
       else this.openMenu();
     });
-    this.missions = new MissionSystem(this.scene, (msg) => this.controls.showToast(msg));
+    this.missions = new MissionSystem(
+      this.scene,
+      (msg) => this.controls.showToast(msg),
+      (missionId, evidence) => this.claimMissionReward(missionId, evidence),
+    );
     this.liveGps = new LiveNavigationMap();
 
     this.nepalMap = new NepalWorldMap((route, startStop, destStop, vehicle) => {
@@ -92,6 +98,13 @@ export class GameApp {
       () => this.nepalMap.open(),
     );
     this.menu.setRendererInfo(label);
+
+    // Dynamic data from the backend: UI theme, places, missions and rewards.
+    void loadGameConfig().then((catalog) => {
+      if (!catalog) return;
+      applyUiConfig(catalog.ui);
+      this.missions.applyServerMissions(catalog.missions);
+    });
 
     this.bindVehicleShortcuts();
     this.bindSupabaseAuthUI();
@@ -111,48 +124,42 @@ export class GameApp {
 
     document.getElementById('btn-account-toggle')!.addEventListener('click', () => {
       panel.classList.toggle('hidden');
+      refreshStatus();
     });
 
     const refreshStatus = (msg?: string) => {
       if (!this.cloudData.isConfigured()) {
-        statusEl.textContent = 'Supabase: Paste VITE_SUPABASE_ANON_KEY in babylon-game/.env';
+        statusEl.textContent = 'Cloud Save: paste VITE_SUPABASE_ANON_KEY in babylon-game/.env';
         formEl.classList.add('hidden');
         signedEl.classList.add('hidden');
         return;
       }
       if (this.cloudData.isSignedIn()) {
-        statusEl.textContent = msg ?? 'Supabase Connected · Cloud Save Active';
+        statusEl.textContent = msg ?? 'Cloud Save Connected · Progress saved on server';
         userLbl.textContent = this.cloudData.getEmail() ?? 'Signed In';
         formEl.classList.add('hidden');
         signedEl.classList.remove('hidden');
       } else {
-        statusEl.textContent = msg ?? 'Supabase Ready · Sign in to save XP, NPR & Trips';
+        statusEl.textContent = msg ?? 'Sign in to save XP, NPR & Trips on the server';
         formEl.classList.remove('hidden');
         signedEl.classList.add('hidden');
       }
     };
 
-    const applyProfile = (profile: { level: number; xp: number; npr_balance: number } | null | undefined) => {
-      if (!profile) return;
-      this.missions.level = profile.level;
-      this.missions.xp = profile.xp;
-      this.missions.npr = profile.npr_balance;
-    };
-
     void this.cloudData.restoreSession().then((profile) => {
-      applyProfile(profile);
+      this.applyCloudProfile(profile);
       refreshStatus();
     });
 
     document.getElementById('btn-sb-signin')!.addEventListener('click', async () => {
       const res = await this.cloudData.signIn(emailEl.value.trim(), passEl.value);
-      applyProfile(res.profile);
+      this.applyCloudProfile(res.profile);
       refreshStatus(res.message);
     });
 
     document.getElementById('btn-sb-signup')!.addEventListener('click', async () => {
       const res = await this.cloudData.signUp(emailEl.value.trim(), passEl.value, emailEl.value.split('@')[0] || 'Trekker');
-      applyProfile(res.profile);
+      this.applyCloudProfile(res.profile);
       refreshStatus(res.message);
     });
 
@@ -160,6 +167,64 @@ export class GameApp {
       await this.cloudData.signOut();
       refreshStatus('Signed out · Playing as Guest');
     });
+  }
+
+  private applyCloudProfile(profile: { level: number; xp: number; npr_balance: number } | null | undefined): void {
+    if (!profile) return;
+    this.missions.level = profile.level;
+    this.missions.xp = profile.xp;
+    this.missions.npr = profile.npr_balance;
+  }
+
+  private async claimMissionReward(missionId: string, evidence: { x: number; z: number; mounted: boolean }): Promise<{ ok: boolean; message?: string }> {
+    if (!this.cloudData.isSignedIn()) {
+      return { ok: false, message: 'Sign in to Cloud Save to earn XP and NPR.' };
+    }
+    try {
+      const res = await this.cloudData.rewards.claimMission(missionId, evidence);
+      this.applyCloudProfile(res.profile);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'Reward claim failed.' };
+    }
+  }
+
+  private async beginServerTrip(fromPlace: string): Promise<void> {
+    if (!this.cloudData.isSignedIn()) return;
+    try {
+      const res = await this.cloudData.rewards.startTrip(fromPlace);
+      this.activeTripId = res.trip.id;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud trip sync failed.';
+      this.controls.showToast(`Cloud trip sync failed: ${msg}`, 4.0);
+    }
+  }
+
+  private async finishServerTrip(vehicle: 'bike' | 'bus' | 'trek'): Promise<void> {
+    if (!this.activeDestStop) return;
+    const destName = this.activeDestStop.name.split('—')[0].trim();
+    if (!this.cloudData.isSignedIn()) {
+      this.controls.showToast(`You arrived at ${destName}. Sign in to Cloud Save to earn XP and NPR.`, 6.0);
+      return;
+    }
+    const tripId = this.activeTripId;
+    this.activeTripId = null;
+    if (!tripId) {
+      this.controls.showToast(`You arrived at ${destName}, but the server did not record this trip. Start again to earn rewards.`, 6.0);
+      return;
+    }
+    try {
+      const res = await this.cloudData.rewards.completeTrip(tripId, destName, vehicle);
+      this.applyCloudProfile(res.profile);
+      const rewardText = `(+${res.rewardXp} XP, +NPR ${res.rewardNpr.toLocaleString('en-US')})`;
+      const msg = this.bus.isMounted()
+        ? `Conductor: "Welcome to ${this.activeDestStop.name}! Please collect your bags from the roof rack!" ${rewardText}`
+        : `DESTINATION REACHED: ${this.activeDestStop.name}! ${rewardText} · Press [M] for next leg!`;
+      this.controls.showToast(msg, 7.0);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Reward not saved.';
+      this.controls.showToast(`Reward not saved: ${msg}`, 6.0);
+    }
   }
 
   private bindVehicleShortcuts(): void {
@@ -251,6 +316,7 @@ export class GameApp {
     this.activeDestStop = destStop;
     this.destinationReached = false;
     this.halfwayAnnounced = false;
+    this.activeTripId = null;
     const shortStart = startStop.name.split('—')[0].trim();
     const shortDest = destStop.name.split('—')[0].trim();
     this.bus.setDestinationSign(`${shortStart} — ${shortDest}`);
@@ -288,6 +354,7 @@ export class GameApp {
       ? `Walk right to the Nepal Tourist Bus & press [E] to board (or press [B]), then drive north to ${destStop.name}!`
       : `Walk left to the Himalayan 450 Bike & press [E] to ride (or press [K]), then ride north to ${destStop.name}!`;
     this.controls.showToast(tip, 6.0);
+    void this.beginServerTrip(shortStart);
   }
 
   private boardBus(): void {
@@ -347,6 +414,7 @@ export class GameApp {
   private enterMountainValley(): void {
     this.activeStartStop = null;
     this.activeDestStop = null;
+    this.activeTripId = null;
     this.roadCorridor.deactivate();
     this.traffic.setActive(false);
     this.busMusic.pause();
@@ -462,21 +530,8 @@ export class GameApp {
         }
         if (!this.destinationReached && distDest < 18) {
           this.destinationReached = true;
-          this.missions.npr += 1500;
-          this.missions.xp += 350;
           const vehType = this.bus.isMounted() ? 'bus' : this.bike.isMounted() ? 'bike' : 'trek';
-          void this.cloudData.logCompletedTrip(
-            this.activeStartStop.name,
-            this.activeDestStop.name,
-            vehType,
-            350,
-            1500,
-          );
-          void this.cloudData.saveProgress(this.missions.level, this.missions.xp, this.missions.npr, this.activeDestStop.name);
-          const msg = this.bus.isMounted()
-            ? `Conductor: "Welcome to ${this.activeDestStop.name}! Please collect your bags from the roof rack!" (+350 XP, +NPR 1,500)`
-            : `DESTINATION REACHED: ${this.activeDestStop.name}! (+350 XP, +NPR 1,500) · Press [M] for next leg!`;
-          this.controls.showToast(msg, 7.0);
+          void this.finishServerTrip(vehType);
         }
 
         const curAlt = Math.round(

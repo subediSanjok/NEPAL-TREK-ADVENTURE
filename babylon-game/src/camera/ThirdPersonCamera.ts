@@ -39,10 +39,6 @@ export class ThirdPersonCamera {
     this.camera.attachControl(canvas, true);
   }
 
-  public getStyle(): CameraStyle {
-    return this.style;
-  }
-
   public cycleStyle(): CameraStyle {
     const order: CameraStyle[] = ['Follow', 'Close', 'Cinematic'];
     this.style = order[(order.indexOf(this.style) + 1) % order.length];
@@ -87,10 +83,6 @@ export class ThirdPersonCamera {
       }
     }
     return this.perspective;
-  }
-
-  public setPerspective(mode: ViewPerspective): void {
-    if (this.perspective !== mode) this.togglePerspective();
   }
 
   public snapBehind(targetPos: Vector3, facingYawRad: number, radius = 9.5, beta = 1.24): void {

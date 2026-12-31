@@ -10,116 +10,146 @@
 
     <!-- Main Menu Overlay -->
     <div id="main-menu" class="overlay">
-      <div class="menu-card">
-        <div class="brand-accent"></div>
-        <h1>NEPAL TREK<br /><span>ADVENTURE</span></h1>
-        <p class="tagline">Explore Nepal. Ride the Himalayas. Trek Together.</p>
+      <div class="lobby-top">
+        <div class="lobby-brand">
+          <span class="brand-mark"></span>
+          <span class="brand-small">NEPAL</span>
+        </div>
+        <div class="lobby-status">
+          <span class="status-dot"></span>
+          <span id="lobby-server">SERVER: CHECKING</span>
+        </div>
+      </div>
+
+      <div class="menu-side">
+        <h1 id="menu-title">NEPAL TREK<br /><span>ADVENTURE</span></h1>
+        <p class="tagline" id="menu-tagline">Explore Nepal. Ride the Himalayas. Trek Together.</p>
+
         <div class="menu-actions">
-          <button id="btn-play" class="btn-primary">PLAY — ENTER HIMALAYAN VALLEY</button>
-          <button id="btn-open-map-menu" class="btn-secondary">NEPAL MAP &amp; FULL ITINERARY [M]</button>
-          <button id="btn-account-toggle" class="btn-secondary">CLOUD SAVE (SUPABASE)</button>
+          <button id="btn-play" class="btn-primary"><span id="btn-play-label">PLAY — ENTER HIMALAYAN VALLEY</span></button>
+          <button id="btn-open-map-menu" class="btn-secondary">NEPAL MAP &amp; FULL ITINERARY <kbd>M</kbd></button>
+          <button id="btn-account-toggle" class="btn-secondary">CLOUD SAVE &amp; ACCOUNT</button>
           <button id="btn-controls" class="btn-secondary">CONTROLS &amp; EXPLORATION GUIDE</button>
         </div>
+
         <div id="account-panel" class="controls-box hidden">
-          <div id="sb-status" style="color:var(--gold);font-weight:700;margin-bottom:6px;">Supabase: Checking config...</div>
+          <div id="sb-status" class="account-status">Account: checking...</div>
           <div id="sb-auth-form" class="sb-form">
-            <input id="sb-email" type="email" placeholder="Email" />
-            <input id="sb-pass" type="password" placeholder="Password (min 6 chars)" />
-            <div style="display:flex;gap:6px;">
-              <button id="btn-sb-signin" class="btn-mini" style="flex:1;">Sign In</button>
-              <button id="btn-sb-signup" class="btn-mini" style="flex:1;">Sign Up</button>
+            <input id="sb-email" type="email" placeholder="Email" autocomplete="email" />
+            <input id="sb-pass" type="password" placeholder="Password (min 6 chars)" autocomplete="current-password" />
+            <div class="sb-row">
+              <button id="btn-sb-signin" class="btn-mini">SIGN IN</button>
+              <button id="btn-sb-signup" class="btn-mini btn-mini-accent">SIGN UP</button>
             </div>
           </div>
-          <div id="sb-signed-in" class="hidden" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div id="sb-signed-in" class="hidden sb-row">
             <span id="sb-user-lbl"></span>
-            <button id="btn-sb-signout" class="btn-mini">Sign Out</button>
+            <button id="btn-sb-signout" class="btn-mini">SIGN OUT</button>
           </div>
         </div>
+
         <div id="controls-panel" class="controls-box hidden">
           <p><strong>Move / Ride:</strong> WASD or Arrow Keys · <strong>Sprint:</strong> Shift · <strong>Jump:</strong> Space</p>
-          <p><strong>360° Camera:</strong> Drag mouse anywhere · Scroll to zoom · <strong>[C]</strong> Switch Camera View</p>
+          <p><strong>360° Camera:</strong> Drag mouse · Scroll to zoom · <strong>[C]</strong> Camera View</p>
           <p><strong>Motorcycle:</strong> Walk to the golden Himalayan 450 &amp; press <strong>[E]</strong> to Ride / Dismount</p>
         </div>
+
         <div class="menu-footer">
           <span id="renderer-badge">Engine: Initializing...</span>
           <span>Babylon.js PBR · Open World</span>
         </div>
       </div>
+
+      <div class="lobby-corner">
+        <div class="corner-label">MODE</div>
+        <div class="corner-value">HIMALAYAN OPEN WORLD</div>
+      </div>
     </div>
 
-    <!-- AAA Open-World Gameplay HUD -->
+    <!-- PUBG-style Gameplay HUD -->
     <div id="hud" class="hidden">
-      <!-- Top-Left: Trekker Status -->
+      <!-- Top-Left: Player card -->
       <div class="hud-card hud-topleft">
         <div class="profile-row">
-          <span class="badge-gold" id="hud-lvl">LVL 1</span>
-          <strong id="hud-npr">NPR 2,500</strong>
+          <span class="badge-accent" id="hud-lvl">LVL 1</span>
+          <span class="player-tag">TREKKER</span>
           <span class="alt-tag" id="hud-alt">1,450 m</span>
         </div>
+        <div class="money-row"><strong id="hud-npr">NPR 2,500</strong></div>
         <div class="bar-row">
           <span>STAMINA</span>
           <div class="bar-track"><div id="bar-stamina" class="bar-fill"></div></div>
         </div>
       </div>
 
-      <!-- Top-Center: Compass + Current Adventure Mission -->
-      <div class="hud-card hud-topcenter">
+      <!-- Top-Center: Compass strip + Current objective -->
+      <div class="hud-compass">
+        <div class="compass-strip">
+          <div id="compass-strip-inner" class="compass-strip-inner"></div>
+          <div class="compass-needle"></div>
+        </div>
         <div class="compass-line" id="hud-compass">N · 000°</div>
-        <div class="mission-kicker">CURRENT ADVENTURE</div>
-        <div class="mission-title" id="hud-mission-title">Ride the Himalayan 450</div>
-        <div class="mission-dist" id="hud-mission-dist">Distance: 12 m</div>
+        <div class="hud-objective">
+          <div class="mission-kicker">CURRENT ADVENTURE</div>
+          <div class="mission-title" id="hud-mission-title">Ride the Himalayan 450</div>
+          <div class="mission-dist" id="hud-mission-dist">Distance: 12 m</div>
+        </div>
       </div>
 
-      <!-- Top-Right: Circular Mini-Map + Quick Buttons -->
+      <!-- Top-Right: Square Mini-Map + Quick Buttons -->
       <div class="hud-topright">
-        <div class="minimap-ring">
+        <div class="minimap-frame">
           <canvas id="minimap" width="164" height="164"></canvas>
+          <span class="minimap-corner tl"></span>
+          <span class="minimap-corner tr"></span>
+          <span class="minimap-corner bl"></span>
+          <span class="minimap-corner br"></span>
         </div>
         <div class="hud-mini-actions">
           <span id="hud-fps">-- FPS</span>
-          <button id="btn-fpp-tpp" class="btn-mini">TPP [V]</button>
-          <button id="btn-map-hud" class="btn-mini">Map [M]</button>
-          <button id="btn-cam" class="btn-mini">Cam [C]</button>
-          <button id="btn-menu" class="btn-mini">Menu</button>
+          <button id="btn-fpp-tpp" class="btn-mini">TPP <kbd>V</kbd></button>
+          <button id="btn-map-hud" class="btn-mini">MAP <kbd>M</kbd></button>
+          <button id="btn-cam" class="btn-mini">CAM <kbd>C</kbd></button>
+          <button id="btn-menu" class="btn-mini">MENU</button>
         </div>
       </div>
 
       <!-- Center: Contextual Interact Prompt & Mission Toast -->
       <div id="hud-toast" class="hud-toast hidden"></div>
-      <div id="hud-prompt" class="hud-prompt hidden">[E] Ride Himalayan 450 Motorcycle</div>
+      <div id="hud-prompt" class="hud-prompt hidden"><kbd>E</kbd><span id="hud-prompt-text">Ride Himalayan 450 Motorcycle</span></div>
 
-      <!-- Bottom-Left: Live Real-Road GPS Map (shown when Real-Map Trip starts) -->
+      <!-- Bottom-Left: Live Real-Road GPS Map (shown when a trip starts) -->
       <div id="live-gps-panel" class="live-gps-panel hidden">
         <div class="live-gps-header">
           <span id="live-gps-coords">Kathmandu · 27.7172°N, 85.3240°E</span>
           <div class="live-gps-btns">
-            <button class="map-chip active" data-live-layer="streets">Roads</button>
-            <button class="map-chip" data-live-layer="satellite">Sat</button>
-            <button class="map-chip" data-live-layer="topo">Topo</button>
+            <button class="map-chip active" data-live-layer="streets">ROADS</button>
+            <button class="map-chip" data-live-layer="satellite">SAT</button>
+            <button class="map-chip" data-live-layer="topo">TOPO</button>
             <button id="btn-live-zoom-in" class="btn-mini">+</button>
             <button id="btn-live-zoom-out" class="btn-mini">-</button>
           </div>
         </div>
         <canvas id="live-gps-canvas" width="320" height="220"></canvas>
         <div class="live-gps-footer">
-          <button id="btn-switch-bike" class="btn-mini">Bike [K]</button>
-          <button id="btn-switch-bus" class="btn-mini">Bus [B]</button>
-          <button id="btn-bus-horn" class="btn-mini">Horn [H]</button>
+          <button id="btn-switch-bike" class="btn-mini">BIKE <kbd>K</kbd></button>
+          <button id="btn-switch-bus" class="btn-mini">BUS <kbd>B</kbd></button>
+          <button id="btn-bus-horn" class="btn-mini">HORN <kbd>H</kbd></button>
         </div>
       </div>
 
-      <!-- Bottom-Right: Contextual Vehicle Card + In-Bus Music Player + Live Destination Picker -->
+      <!-- Bottom-Right: Vehicle Card + In-Bus Music Player + Live Destination Picker -->
       <div id="bike-hud" class="hud-card hud-bottomright hidden">
         <div class="bike-header"><span id="vehicle-name">HIMALAYAN 450</span> · <span id="bike-gear">GEAR N</span></div>
         <div class="bike-speed"><span id="bike-speed">0</span> <small>km/h</small></div>
         <div class="bar-row">
           <span>FUEL</span>
-          <div class="bar-track"><div id="bar-fuel" class="bar-fill bar-gold"></div></div>
+          <div class="bar-track"><div id="bar-fuel" class="bar-fill bar-accent"></div></div>
         </div>
         <div id="bus-passenger-deck" class="bus-deck hidden">
           <div class="bus-auto-badge">GURUJI AUTO-DRIVING · RELAX &amp; ENJOY VIEWS</div>
           <label class="dest-picker-row">
-            <span>Destination:</span>
+            <span>Destination</span>
             <select id="live-dest-select">
               <option value="pokhara">Pokhara Lakeside (822 m)</option>
               <option value="ghandruk">Ghandruk Village (1,940 m)</option>
@@ -132,18 +162,19 @@
             <div id="music-track-title" class="music-title">♪ Himalayan Folk Breeze</div>
             <div class="music-controls">
               <button id="btn-music-prev" class="btn-mini">⏮</button>
-              <button id="btn-music-play" class="btn-mini">▶ Play</button>
+              <button id="btn-music-play" class="btn-mini btn-mini-accent">▶ PLAY</button>
               <button id="btn-music-next" class="btn-mini">⏭</button>
-              <label class="btn-mini" style="cursor:pointer;">+ Audio<input id="input-custom-audio" type="file" accept="audio/*" style="display:none;" /></label>
+              <label class="btn-mini file-btn">+ AUDIO<input id="input-custom-audio" type="file" accept="audio/*" /></label>
             </div>
-            <input id="music-vol" type="range" min="0" max="1" step="0.05" value="0.55" style="width:100%;" />
+            <input id="music-vol" type="range" min="0" max="1" step="0.05" value="0.55" />
           </div>
         </div>
-        <div id="vehicle-hint" class="bike-hint">[W/S] Throttle/Brake · [A/D] Steer · [V] FPP/TPP · [E] Exit</div>
+        <div id="vehicle-hint" class="bike-hint">[W/S] Throttle · [A/D] Steer · [V] FPP/TPP · [E] Exit</div>
       </div>
 
+      <!-- Bottom-Center: key hints -->
       <div id="foot-hint" class="hud-hint">
-        Drag Mouse: 360° Look · [C] Camera (<span id="cam-mode-lbl">Follow</span>) · [E] Ride Bike · [Shift] Sprint · [Space] Jump
+        <kbd>Drag</kbd> Look · <kbd>C</kbd> Camera (<span id="cam-mode-lbl">Follow</span>) · <kbd>E</kbd> Ride · <kbd>Shift</kbd> Sprint · <kbd>Space</kbd> Jump
       </div>
     </div>
 
@@ -155,11 +186,11 @@
       <div class="touch-actions">
         <button id="btn-touch-ride" class="touch-btn touch-btn-red hidden">RIDE</button>
         <button id="btn-touch-sprint" class="touch-btn">SPRINT</button>
-        <button id="btn-touch-jump" class="touch-btn touch-btn-gold">JUMP</button>
+        <button id="btn-touch-jump" class="touch-btn touch-btn-accent">JUMP</button>
       </div>
     </div>
 
-    <!-- Actual Interactive Nepal Map & Full Itinerary Modal -->
+    <!-- Interactive Nepal Map & Full Itinerary Modal -->
     <div id="nepal-map-modal" class="map-modal hidden">
       <div class="map-shell">
         <div class="map-topbar">
@@ -167,20 +198,19 @@
             <h2>NEPAL EXPEDITION MAP &amp; ITINERARY</h2>
             <div id="route-tabs" class="map-chips"></div>
           </div>
-          <button id="btn-close-map" class="btn-secondary">CLOSE [M]</button>
+          <button id="btn-close-map" class="btn-secondary">CLOSE <kbd>M</kbd></button>
         </div>
 
         <div class="map-body">
-          <!-- Left: Interactive Real Nepal Map Canvas + Layer Controls -->
           <div class="map-viewport">
             <canvas id="nepal-map-canvas"></canvas>
             <div class="map-layer-bar">
-              <button class="map-chip active" data-base-layer="streets">All Roads / OSM</button>
-              <button class="map-chip" data-base-layer="hybrid">Satellite + Labels</button>
-              <button class="map-chip" data-base-layer="topo">Topographic</button>
-              <button class="map-chip" data-base-layer="satellite">Satellite</button>
-              <button class="map-chip" data-base-layer="tactical">Tactical Offline</button>
-              <a class="map-chip" href="https://maps.app.goo.gl/BV4RFb8eaBMJhqKc8" target="_blank" rel="noopener" style="text-decoration:none;">Google Maps ↗</a>
+              <button class="map-chip active" data-base-layer="streets">ALL ROADS / OSM</button>
+              <button class="map-chip" data-base-layer="hybrid">SATELLITE + LABELS</button>
+              <button class="map-chip" data-base-layer="topo">TOPOGRAPHIC</button>
+              <button class="map-chip" data-base-layer="satellite">SATELLITE</button>
+              <button class="map-chip" data-base-layer="tactical">TACTICAL OFFLINE</button>
+              <a class="map-chip" href="https://maps.app.goo.gl/BV4RFb8eaBMJhqKc8" target="_blank" rel="noopener">GOOGLE MAPS ↗</a>
             </div>
             <div class="map-overlay-toggles">
               <label><input type="checkbox" id="chk-layer-route" checked /> Route &amp; Start/End</label>
@@ -191,11 +221,10 @@
             <div class="map-zoom-controls">
               <button id="btn-zoom-in" class="btn-mini">+</button>
               <button id="btn-zoom-out" class="btn-mini">-</button>
-              <button id="btn-reset-map" class="btn-mini">Nepal</button>
+              <button id="btn-reset-map" class="btn-mini">NEPAL</button>
             </div>
           </div>
 
-          <!-- Right: Custom Start/Destination Planner, Transport & Full Itinerary -->
           <div class="itinerary-sidebar">
             <div id="route-meta" class="route-meta"></div>
             <div class="trip-planner-box">
@@ -210,9 +239,9 @@
               <div id="start-end-summary" class="planner-summary"></div>
             </div>
             <div class="vehicle-picker">
-              <span>Choose Transport:</span>
-              <button class="map-chip active" data-trip-vehicle="bike">Himalayan 450 Bike</button>
-              <button class="map-chip" data-trip-vehicle="bus">Nepal Tourist Bus</button>
+              <span>TRANSPORT</span>
+              <button class="map-chip active" data-trip-vehicle="bike">HIMALAYAN 450</button>
+              <button class="map-chip" data-trip-vehicle="bus">TOURIST BUS</button>
             </div>
             <div id="itinerary-list" class="itinerary-list"></div>
             <button id="btn-start-from-stop" class="btn-primary" disabled>SELECT YOUR DESTINATION TO START</button>

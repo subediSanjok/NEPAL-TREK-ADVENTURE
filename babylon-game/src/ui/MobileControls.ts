@@ -42,6 +42,8 @@ export class MobileControls {
   private missionDistEl = document.getElementById('hud-mission-dist')!;
   private fpsEl = document.getElementById('hud-fps')!;
   private promptEl = document.getElementById('hud-prompt')!;
+  private promptTextEl = document.getElementById('hud-prompt-text')!;
+  private compassInner = document.getElementById('compass-strip-inner')!;
   private toastEl = document.getElementById('hud-toast')!;
   private bikeHud = document.getElementById('bike-hud')!;
   private bikeSpeedEl = document.getElementById('bike-speed')!;
@@ -66,6 +68,7 @@ export class MobileControls {
 
   constructor(onMenuRequested: () => void) {
     this.miniBase = this.prerenderMiniMap();
+    this.buildCompassStrip();
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
@@ -163,8 +166,13 @@ export class MobileControls {
         ? 'Free 360° Exploration'
         : `Distance: ${Math.round(s.missionDistMeters)} m`;
 
-    this.promptEl.textContent = s.prompt;
+    this.promptTextEl.textContent = s.prompt;
     this.promptEl.classList.toggle('hidden', !s.prompt);
+
+    // Shift the compass strip so the current heading sits under the center needle.
+    const PX_PER_DEG = 4;
+    const heading = ((s.headingDeg % 360) + 360) % 360;
+    this.compassInner.style.transform = `translateX(${-heading * PX_PER_DEG}px)`;
 
     this.touchRideBtn.classList.toggle('hidden', !s.canRideToggle);
     this.touchRideBtn.textContent = s.bike.mounted ? 'PARK' : 'RIDE';
@@ -183,6 +191,31 @@ export class MobileControls {
     }
 
     this.drawMiniMap(s.playerX, s.playerZ, s.headingDeg, s.missionX, s.missionZ);
+  }
+
+  private buildCompassStrip(): void {
+    const PX_PER_DEG = 4;
+    const labels: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+    const frag = document.createDocumentFragment();
+    // Three copies so the strip wraps smoothly for any heading.
+    for (let copy = -1; copy <= 1; copy++) {
+      for (let deg = 0; deg < 360; deg += 5) {
+        const x = copy * 360 * PX_PER_DEG + deg * PX_PER_DEG;
+        const tick = document.createElement('span');
+        tick.className = deg % 15 === 0 ? 'compass-tick major' : 'compass-tick';
+        tick.style.left = `${x}px`;
+        frag.appendChild(tick);
+        const label = labels[deg] ?? (deg % 30 === 0 ? String(deg) : null);
+        if (label) {
+          const lbl = document.createElement('span');
+          lbl.className = labels[deg] ? 'compass-tick-label cardinal' : 'compass-tick-label';
+          lbl.style.left = `${x}px`;
+          lbl.textContent = label;
+          frag.appendChild(lbl);
+        }
+      }
+    }
+    this.compassInner.appendChild(frag);
   }
 
   private prerenderMiniMap(): HTMLCanvasElement {

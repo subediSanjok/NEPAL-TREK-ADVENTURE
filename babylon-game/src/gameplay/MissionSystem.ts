@@ -11,23 +11,53 @@ export interface MissionDef {
   rewardXp: number;
   rewardNpr: number;
   completed: boolean;
+  requiresMounted?: boolean;
 }
+
+export interface ServerMissionDef {
+  id: string;
+  title: string;
+  rewardXp: number;
+  rewardNpr: number;
+  target: { x: number; z: number } | null;
+  radius: number;
+  requiresMounted: boolean;
+}
+
+export interface MissionClaimEvidence {
+  x: number;
+  z: number;
+  mounted: boolean;
+}
+
+export interface MissionClaimResult {
+  ok: boolean;
+  message?: string;
+}
+
+export type MissionClaimHandler = (missionId: string, evidence: MissionClaimEvidence) => Promise<MissionClaimResult>;
 
 /**
  * Open-world Himalayan exploration missions with glowing 3D waypoint beacons,
  * live distance tracking, XP, and NPR currency progression.
+ * Rewards are granted by the backend reward server, never by this class.
+ * level / xp / npr are read-only mirrors of the last server response.
  */
 export class MissionSystem {
-  public readonly missions: MissionDef[];
+  public missions: MissionDef[];
   public level = 1;
   public xp = 0;
   public npr = 2500;
 
   private beaconMesh: Mesh;
   private onToast: (msg: string) => void;
+  private onClaim?: MissionClaimHandler;
+  private claimInFlight: string | null = null;
+  private retryAt = 0;
 
-  constructor(scene: Scene, onToast: (msg: string) => void) {
+  constructor(scene: Scene, onToast: (msg: string) => void, onClaim?: MissionClaimHandler) {
     this.onToast = onToast;
+    this.onClaim = onClaim;
     const mkTarget = (pt: { x: number; z: number }) => new Vector3(pt.x, heightAt(pt.x, pt.z), pt.z);
 
     this.missions = [
@@ -40,6 +70,7 @@ export class MissionSystem {
         rewardXp: 150,
         rewardNpr: 600,
         completed: false,
+        requiresMounted: true,
       },
       {
         id: 'lakeside_pier',
@@ -82,22 +113,56 @@ export class MissionSystem {
     this.syncBeacon();
   }
 
+  /** Replaces the mission list with server data (from /api/v1/game-config). */
+  public applyServerMissions(defs: ServerMissionDef[] | undefined): void {
+    if (!defs || defs.length === 0) return;
+    const done = new Set(this.missions.filter((m) => m.completed).map((m) => m.id));
+    this.missions = defs.map((d) => {
+      const tx = d.target ? d.target.x : 0;
+      const tz = d.target ? d.target.z : 0;
+      return {
+        id: d.id,
+        title: d.title,
+        description: d.requiresMounted
+          ? 'Walk to the golden motorcycle near the village and press [E] to mount.'
+          : 'Follow the marker on your mini-map to reach this place.',
+        target: new Vector3(tx, heightAt(tx, tz), tz),
+        radius: d.radius,
+        rewardXp: d.rewardXp,
+        rewardNpr: d.rewardNpr,
+        completed: done.has(d.id),
+        requiresMounted: d.requiresMounted,
+      };
+    });
+    this.syncBeacon();
+  }
+
   public getActiveMission(): MissionDef | null {
     return this.missions.find((m) => !m.completed) ?? null;
   }
 
-  public completeById(id: string): void {
-    const m = this.missions.find((x) => x.id === id && !x.completed);
-    if (!m) return;
-    m.completed = true;
-    this.npr += m.rewardNpr;
-    this.xp += m.rewardXp;
-    while (this.xp >= this.level * 300) {
-      this.xp -= this.level * 300;
-      this.level++;
+  private async requestClaim(missionId: string, evidence: MissionClaimEvidence): Promise<void> {
+    if (!this.onClaim || this.claimInFlight === missionId) return;
+    if (Date.now() < this.retryAt) return;
+    this.claimInFlight = missionId;
+    try {
+      const res = await this.onClaim(missionId, evidence);
+      if (res.ok) {
+        const mission = this.missions.find((m) => m.id === missionId && !m.completed);
+        if (mission) {
+          mission.completed = true;
+          this.onToast(`Mission Complete: ${mission.title}! Reward saved on server.`);
+          this.syncBeacon();
+        }
+      } else {
+        if (res.message) this.onToast(res.message);
+        this.retryAt = Date.now() + 15000;
+      }
+    } catch {
+      this.retryAt = Date.now() + 5000;
+    } finally {
+      if (this.claimInFlight === missionId) this.claimInFlight = null;
     }
-    this.onToast(`Mission Complete: ${m.title}! (+${m.rewardXp} XP, +NPR ${m.rewardNpr})`);
-    this.syncBeacon();
   }
 
   public update(playerPos: Vector3, isMounted: boolean, elapsed: number): void {
@@ -110,14 +175,16 @@ export class MissionSystem {
     this.beaconMesh.setEnabled(true);
     this.beaconMesh.rotation.y = elapsed * 1.2;
 
-    if (active.id === 'mount_bike') {
-      if (isMounted) this.completeById('mount_bike');
+    const evidence: MissionClaimEvidence = { x: playerPos.x, z: playerPos.z, mounted: isMounted };
+
+    if (active.requiresMounted) {
+      if (isMounted) void this.requestClaim(active.id, evidence);
       return;
     }
 
     const dist = Math.hypot(playerPos.x - active.target.x, playerPos.z - active.target.z);
     if (dist <= active.radius) {
-      this.completeById(active.id);
+      void this.requestClaim(active.id, evidence);
     }
   }
 
