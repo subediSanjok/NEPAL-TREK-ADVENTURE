@@ -7,7 +7,7 @@ using NepalTrek.NPC;
 using NepalTrek.Social;
 using NepalTrek.Trekking;
 using NepalTrek.UI;
-using NepalTrek.UI.Screens;
+using NepalTrek.UI.GameplayHUD;
 using NepalTrek.Vehicles;
 using NepalTrek.World;
 using UnityEngine;
@@ -26,7 +26,7 @@ namespace NepalTrek.Core
     public class Stage1WorldBootstrap : MonoBehaviour
     {
         private TrekInputReader _input;
-        private AdventureGameplayHud _hud;
+        private ContextualGameplayHudController _hud;
         private ThirdPersonCameraController _cameraController;
         private TrekVitalsSystem _vitals;
         private BackpackInventory _inventory;
@@ -123,7 +123,7 @@ namespace NepalTrek.Core
             var networkMgr = servicesGo.AddComponent<RegionalInstanceManager>();
             servicesGo.AddComponent<PlayFabBackendService>();
             _voice = servicesGo.AddComponent<VoiceChatManager>();
-            servicesGo.AddComponent<SocialChatManager>();
+            var chatMgr = servicesGo.AddComponent<SocialChatManager>();
 
             // 8. Stage 6 & 8 — Dynamic Weather, Nepali NPCs, Missions & Progression
             _weather = worldRoot.AddComponent<DynamicWeatherSystem>();
@@ -134,10 +134,10 @@ namespace NepalTrek.Core
 
             SpawnNepalNpcs(worldRoot.transform);
 
-            // 9. HUD & Event Wiring (Adventure Gameplay HUD Design System)
-            var hudGo = new GameObject("AdventureGameplayHud");
-            _hud = hudGo.AddComponent<AdventureGameplayHud>();
-            _hud.Initialize(controller, _terrain, cam.transform, _vitals, _inventory, detector, _missions, _weather, _voice, networkMgr);
+            // 9. HUD & Event Wiring (Contextual AAA Gameplay HUD)
+            var hudGo = new GameObject("ContextualGameplayHudController");
+            _hud = hudGo.AddComponent<ContextualGameplayHudController>();
+            _hud.Initialize(controller, _terrain, cam.transform, _vitals, _inventory, detector, _missions, _weather, _camping, _voice, networkMgr, chatMgr);
 
             _vitals.OnStatusMessage += msg => _hud.ShowToast(msg);
             _inventory.OnItemMessage += msg => _hud.ShowToast(msg);
