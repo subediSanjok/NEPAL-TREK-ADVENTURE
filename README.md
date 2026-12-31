@@ -1,31 +1,49 @@
 # Nepal Trek Adventure
 
-A 3D multiplayer trekking adventure in the browser. Walk the Everest Base Camp trail from Lukla (2,800 m) to Base Camp (5,364 m) with friends.
+**Explore Nepal. Ride the Himalayas. Trek Together.**
 
-## Run
+A 3D open-world Himalayan trekking, motorcycle exploration, and social multiplayer adventure set across Nepal (Kathmandu, Pokhara, Annapurna, Everest, Mustang).
 
-```
-npm install
-npm run build
-npm start          # http://localhost:3000  (game + multiplayer server)
-```
-Development with hot reload: `npm run dev` then open http://localhost:5173 (WebSocket proxied to :3000).
-Tests: `npm test` · Typecheck: `npm run typecheck`. Open several tabs to play multiplayer. If the server is unreachable the game falls back to offline single-player.
+---
 
-## Controls
-WASD move · Shift sprint · Space jump · Mouse look (click to capture, Esc release) · Arrow keys also turn the camera · Wheel zoom · E hold to rest · T chat · M map · F3 FPS
+## Primary Project — Unity 6 LTS (`UnityProject/`)
 
-## Gameplay
-- Reach Lukla → Namche Bazaar → Tengboche → Dingboche → Everest Base Camp in order.
-- Stamina drains when sprinting/climbing; oxygen drains above your safe altitude; warmth drops at night and altitude.
-- Hold **E** at each village to rest and acclimatise, which raises your safe altitude. Collapsing sends you back to the last village.
-- Collect the 12 golden prayer stones. Finishing times are posted to the server leaderboard.
+- **Engine:** Unity 6 LTS (`6000.0.x`)
+- **Language:** C# (modular namespaces under `NepalTrek.*`)
+- **Render Pipeline:** Universal Render Pipeline (URP 17)
+- **Targets:** Windows PC, WebGL (Browser), Android, iOS
+- **Planned Stack:** Blender 3D assets, Photon Fusion 2 (Multiplayer), Photon Voice 2 (Proximity/Group Voice), PlayFab (Backend/Persistence)
 
-## Architecture
-- `shared/` deterministic terrain (`heightAt`), trail/checkpoints, survival maths, network protocol (used by client and server).
-- `server/` Express static host + `ws` room: 15 Hz snapshots, speed validation, chat rate limit, checkpoint/finish validation, leaderboard.
-- `client/` Three.js: terrain, sky/day-night, snow, instanced forest, villages, yaks, player/camera, HUD, minimap, WebAudio.
-- `tests/` vitest unit and server integration tests.
+### Stage 1 — Project Foundation (Implemented in `UnityProject/`)
+- Modular Unity 6 URP folder architecture (`Assets/_Project/`)
+- Cross-platform input abstraction (`TrekInputReader`) supporting Unity Input System, Legacy Input, Gamepad, and Mobile touch hooks
+- Procedural Nepal Himalayan valley terrain (`HimalayanTerrainGenerator`) with carved trekking trail & URP terrain layers
+- Nepal landmarks (`NepalEnvironmentPopulator`): Pokhara-to-Ghandruk teahouse villages, white-and-gold stupa, swaying Tibetan prayer flags, pine & *Lali Gurans* rhododendron forest, cairns, and mountain boulders
+- Articulated third-person trekking character (`TrekkerVisualBuilder`, `TrekkerAnimator`, `TrekkerController`) with walking, running, sprinting, jumping, and slope handling
+- Smooth third-person orbit camera (`ThirdPersonCameraController`) with zoom and collision avoidance
+- Adventure-styled Main Menu (`MainMenuUI` + `MainMenuBootstrap`) and Stage 1 HUD (`Stage1HudUI`)
+- One-click Unity Editor setup tool (`NepalStage1SetupTool`) to create URP assets and build scenes
 
-## Known limitations
-Procedural low-poly art (no external assets), in-memory leaderboard, no accounts or persistence.
+### How to Open & Play Stage 1 in Unity 6 LTS
+1. Install **Unity Hub** and **Unity 6 LTS (`6000.0.x`)** (see [docs/SDK_SETUP_GUIDE.md](docs/SDK_SETUP_GUIDE.md)).
+2. Open Unity Hub → **Projects** → **Add project from disk** → select `UnityProject/`.
+3. Once Unity finishes importing packages, click the top menu:
+   **`Nepal Trek Adventure → Setup Stage 1 (URP + Build Scenes)`**
+4. Press **Play** to launch the Main Menu, then click **PLAY — STAGE 1 VALLEY**.
+
+### Controls (PC / Web)
+- **WASD / Arrow Keys:** Move
+- **Shift:** Sprint · **Left Alt:** Toggle Walk/Run · **Space:** Jump
+- **Mouse:** Orbit camera (click or press **Tab** to toggle cursor lock) · **Scroll Wheel:** Zoom
+- **Esc:** Pause / Main Menu
+
+### Documentation
+- [Development Plan](docs/DEVELOPMENT_PLAN.md)
+- [8-Stage Roadmap](docs/ROADMAP.md)
+- [SDK & Unity Setup Guide](docs/SDK_SETUP_GUIDE.md)
+
+---
+
+## Preserved Browser Prototype (Root Directory)
+An earlier standalone Three.js + Node.js WebSocket prototype remains intact in `client/`, `server/`, `shared/`, and `tests/`.
+To run it: `npm install && npm run build && npm start` → http://localhost:3000.
