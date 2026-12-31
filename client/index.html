@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Nepal Trek Adventure</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="vignette"></div>
+
+<div id="menu">
+  <div class="mountains"></div>
+  <div class="panel">
+    <h1>NEPAL<br/><span>TREK ADVENTURE</span></h1>
+    <p class="tag">From Lukla to Everest Base Camp. Acclimatise, survive, and trek together.</p>
+    <label>Trekker name<input id="name" maxlength="16" placeholder="Trekker" /></label>
+    <label>Jacket colour<input id="color" type="color" value="#e8553a" /></label>
+    <button id="start">Start Trek</button>
+    <div id="status"></div>
+    <div class="controls">
+      <b>Controls</b> WASD move · Shift sprint · Space jump · Mouse look (click to capture) · E rest/interact (hold) ·
+      T chat · M map · F3 FPS
+    </div>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <div id="alt">2,800 m</div>
+    <div id="objective"></div>
+    <div id="arrow">▲</div>
+  </div>
+  <div id="bars">
+    <div class="bar"><span>Stamina</span><div><i id="b-stamina"></i></div></div>
+    <div class="bar"><span>Oxygen</span><div><i id="b-oxygen"></i></div></div>
+    <div class="bar"><span>Warmth</span><div><i id="b-warmth"></i></div></div>
+    <div id="acclim">Acclimatisation: 0/5 · Stones: 0/12</div>
+  </div>
+  <canvas id="minimap" width="480" height="480"></canvas>
+  <div id="players"></div>
+  <div id="chat"><div id="chatlog"></div><input id="chatinput" maxlength="200" placeholder="Say something... (Enter to send)" /></div>
+  <div id="prompt"></div>
+  <div id="toast"></div>
+  <div id="fps" class="hidden"></div>
+  <div id="lockhint">Click the game to look around · Esc to release the mouse</div>
+</div>
+
+<div id="win" class="hidden"><div class="panel"><h2>You reached Everest Base Camp!</h2><p id="wintext"></p><ol id="board"></ol><button id="again">Trek again</button></div></div>
+
+<script type="module" src="/main.ts"></script>
+</body>
+</html>
