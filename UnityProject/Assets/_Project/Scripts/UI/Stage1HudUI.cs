@@ -1,6 +1,8 @@
 using NepalTrek.Character;
 using NepalTrek.Core;
+using NepalTrek.Gameplay;
 using NepalTrek.Trekking;
+using NepalTrek.Vehicles;
 using NepalTrek.World;
 using UnityEngine;
 using UnityEngine.UI;
@@ -19,11 +21,16 @@ namespace NepalTrek.UI
         private TrekVitalsSystem _vitals;
         private BackpackInventory _inventory;
         private TrekInteractionDetector _detector;
+        private MissionAndProgressionSystem _missions;
+        private DynamicWeatherSystem _weather;
+        private MotorcycleController _activeBike;
 
         private Text _altitudeText;
         private Text _gaitText;
         private Text _compassText;
         private Text _acclimText;
+        private Text _missionText;
+        private Text _vehicleText;
         private Text _promptText;
         private Text _toastText;
         private Text _inventoryListText;
@@ -46,7 +53,9 @@ namespace NepalTrek.UI
             Transform cameraTransform,
             TrekVitalsSystem vitals = null,
             BackpackInventory inventory = null,
-            TrekInteractionDetector detector = null)
+            TrekInteractionDetector detector = null,
+            MissionAndProgressionSystem missions = null,
+            DynamicWeatherSystem weather = null)
         {
             _trekker = trekker;
             _terrain = terrain;
@@ -54,6 +63,8 @@ namespace NepalTrek.UI
             _vitals = vitals;
             _inventory = inventory;
             _detector = detector;
+            _missions = missions;
+            _weather = weather;
 
             BuildHudCanvas();
 
@@ -62,6 +73,12 @@ namespace NepalTrek.UI
                 _inventory.OnInventoryChanged += RefreshInventoryText;
                 RefreshInventoryText();
             }
+        }
+
+        public void SetActiveMotorcycle(MotorcycleController bike)
+        {
+            _activeBike = bike;
+            if (_vehicleText != null) _vehicleText.gameObject.SetActive(bike != null);
         }
 
         public void ShowToast(string message, float duration = 3.5f)
@@ -126,6 +143,17 @@ namespace NepalTrek.UI
                 string prompt = _detector.CurrentPrompt;
                 _promptText.text = prompt;
                 _promptText.gameObject.SetActive(!string.IsNullOrEmpty(prompt) && !IsAnyMenuOpen);
+            }
+
+            if (_missions != null && _missionText != null)
+            {
+                string weatherStr = _weather != null ? _weather.CurrentWeather.ToString() : "Clear";
+                _missionText.text = $"{_missions.GetActiveObjectiveSummary()}\nLvl {_missions.PlayerLevel} · NPR {_missions.CurrencyNpr:N0} · Weather: {weatherStr} [G]";
+            }
+
+            if (_activeBike != null && _vehicleText != null)
+            {
+                _vehicleText.text = $"HIMALAYAN 450 · {_activeBike.SpeedKmh:0} km/h · Fuel: {_activeBike.FuelLiters:0.0}/{_activeBike.MaxFuelLiters:0} L";
             }
 
             if (_toastTimer > 0f)
@@ -213,6 +241,21 @@ namespace NepalTrek.UI
             CreateLabel("Controls", bottomLeft, "[I] Pack · [1-4] Water/Food · [P] Poles · [C] Camp · [F] Photo · [E] Interact",
                 14, FontStyle.Normal, new Color(0.76f, 0.82f, 0.88f),
                 new Vector2(10f, -78f), new Vector2(480f, 26f), TextAnchor.MiddleLeft);
+
+            // Top-right Mission, Progression & Weather card
+            RectTransform missionBox = CreateBox("MissionBox", canvasGo.transform, new Color(0.06f, 0.09f, 0.14f, 0.72f));
+            missionBox.anchorMin = new Vector2(1f, 1f);
+            missionBox.anchorMax = new Vector2(1f, 1f);
+            missionBox.pivot = new Vector2(1f, 1f);
+            missionBox.anchoredPosition = new Vector2(-24f, -18f);
+            missionBox.sizeDelta = new Vector2(420f, 76f);
+            _missionText = CreateLabel("MissionText", missionBox, "Mission: Climb to Ghandruk Overlook", 16, FontStyle.Bold, new Color(0.96f, 0.88f, 0.66f),
+                Vector2.zero, new Vector2(390f, 64f), TextAnchor.MiddleLeft);
+
+            // Bottom-right Motorcycle Speedometer (visible when riding)
+            _vehicleText = CreateLabel("VehicleTelemetry", canvasGo.transform, "", 22, FontStyle.Bold, new Color(0.98f, 0.72f, 0.28f),
+                new Vector2(620f, -450f), new Vector2(520f, 44f), TextAnchor.MiddleRight);
+            _vehicleText.gameObject.SetActive(false);
 
             BuildInventoryPanel(canvasGo.transform);
             BuildPauseOverlay(canvasGo.transform);
