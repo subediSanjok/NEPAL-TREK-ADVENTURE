@@ -44,6 +44,7 @@ export class GameApp {
   private activeStartStop: ItineraryStop | null = null;
   private activeDestStop: ItineraryStop | null = null;
   private destinationReached = false;
+  private halfwayAnnounced = false;
 
   public async start(canvas: HTMLCanvasElement): Promise<void> {
     const { engine, label } = await this.createBestEngine(canvas);
@@ -110,6 +111,10 @@ export class GameApp {
     this.activeStartStop = startStop;
     this.activeDestStop = destStop;
     this.destinationReached = false;
+    this.halfwayAnnounced = false;
+    const shortStart = startStop.name.split('—')[0].trim();
+    const shortDest = destStop.name.split('—')[0].trim();
+    this.bus.setDestinationSign(`${shortStart} — ${shortDest}`);
 
     this.menu.hide();
     this.world.setValleyVisible(false);
@@ -156,7 +161,8 @@ export class GameApp {
     this.player.root.rotation.set(0, 0, 0);
     this.vehicleNameEl.textContent = 'NEPAL TOURIST BUS';
     this.cameraRig.snapBehind(this.bus.root.position, this.bus.root.rotation.y, 16.5, 1.26);
-    this.controls.showToast('Boarded Nepal Tourist Bus! Drive north along the highway · [H] Horn · [E] Exit Bus', 4.0);
+    const destLabel = this.activeDestStop ? this.activeDestStop.name.split('—')[0].trim() : 'Pokhara';
+    this.controls.showToast(`Conductor: "Namaste! Door closed — Guruji, let's depart for ${destLabel}!" ([H] Horn · [E] Exit)`, 4.8);
   }
 
   private mountBike(): void {
@@ -291,14 +297,18 @@ export class GameApp {
         this.liveGps.update(gps.lat, gps.lon, vehHeading, vehLabel);
 
         const distDest = this.roadCorridor.distanceToDestination(focusPos);
+        if (!this.halfwayAnnounced && this.bus.isMounted() && gps.progress01 >= 0.48) {
+          this.halfwayAnnounced = true;
+          this.controls.showToast('Conductor: "Halfway to destination! Enjoy the Himalayan views ahead!"', 4.5);
+        }
         if (!this.destinationReached && distDest < 18) {
           this.destinationReached = true;
           this.missions.npr += 1500;
           this.missions.xp += 350;
-          this.controls.showToast(
-            `DESTINATION REACHED: ${this.activeDestStop.name}! (+350 XP, +NPR 1,500) · Press [M] for next leg!`,
-            7.0,
-          );
+          const msg = this.bus.isMounted()
+            ? `Conductor: "Welcome to ${this.activeDestStop.name}! Please collect your bags from the roof rack!" (+350 XP, +NPR 1,500)`
+            : `DESTINATION REACHED: ${this.activeDestStop.name}! (+350 XP, +NPR 1,500) · Press [M] for next leg!`;
+          this.controls.showToast(msg, 7.0);
         }
 
         const curAlt = Math.round(

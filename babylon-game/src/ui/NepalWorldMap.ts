@@ -1,6 +1,6 @@
 import { MAJOR_PEAKS, NEPAL_BORDER_COORDS, NEPAL_ROUTES, type ItineraryStop, type NepalRoute } from '../data/nepalRoutes';
 
-export type MapBaseLayer = 'topo' | 'satellite' | 'streets' | 'tactical';
+export type MapBaseLayer = 'hybrid' | 'topo' | 'satellite' | 'streets' | 'tactical';
 export type TripVehicleChoice = 'bike' | 'bus';
 
 interface LayerOverlays {
@@ -10,11 +10,13 @@ interface LayerOverlays {
   elevationBelts: boolean;
 }
 
-const TILE_URLS: Record<Exclude<MapBaseLayer, 'tactical'>, (z: number, x: number, y: number) => string> = {
+const TILE_URLS: Record<Exclude<MapBaseLayer, 'tactical' | 'hybrid'>, (z: number, x: number, y: number) => string> = {
   topo: (z, x, y) => `https://tile.opentopomap.org/${z}/${x}/${y}.png`,
   satellite: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
   streets: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
 };
+const LABELS_OVERLAY_URL = (z: number, x: number, y: number) =>
+  `https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/${z}/${x}/${y}.png`;
 
 /**
  * Interactive real-coordinate Map of Nepal supporting live web map layers
@@ -265,8 +267,11 @@ export class NepalWorldMap {
     ctx.fillStyle = '#121c17';
     ctx.fillRect(0, 0, w, h);
 
-    // 2. Live Web Map Tile Layer (Topo / Satellite / Streets)
-    if (this.baseLayer !== 'tactical') {
+    // 2. Live Web Map Tile Layer (Hybrid / Topo / Satellite / Streets)
+    if (this.baseLayer === 'hybrid') {
+      this.drawWebTiles(w, h, 'satellite');
+      this.drawLabelTiles(w, h);
+    } else if (this.baseLayer !== 'tactical') {
       this.drawWebTiles(w, h, this.baseLayer);
     }
 
@@ -356,7 +361,7 @@ export class NepalWorldMap {
     }
   }
 
-  private drawWebTiles(w: number, h: number, layer: Exclude<MapBaseLayer, 'tactical'>): void {
+  private drawWebTiles(w: number, h: number, layer: Exclude<MapBaseLayer, 'tactical' | 'hybrid'>): void {
     const z = Math.max(5, Math.min(12, Math.round(this.zoom)));
     const tileScale = Math.pow(2, this.zoom - z) * 256;
     const worldSize = Math.pow(2, z);
@@ -390,6 +395,44 @@ export class NepalWorldMap {
           };
           img.onerror = () => this.tileCache.set(key, 'error');
           img.src = TILE_URLS[layer](z, wrappedX, ty);
+        }
+      }
+    }
+  }
+
+  private drawLabelTiles(w: number, h: number): void {
+    const z = Math.max(5, Math.min(12, Math.round(this.zoom)));
+    const tileScale = Math.pow(2, this.zoom - z) * 256;
+    const worldSize = Math.pow(2, z);
+    const centerTileX = ((this.centerLon + 180) / 360) * worldSize;
+    const centerTileY = this.latToWorldY(this.centerLat) * worldSize;
+
+    const minX = Math.floor(centerTileX - w / (2 * tileScale) - 1);
+    const maxX = Math.ceil(centerTileX + w / (2 * tileScale) + 1);
+    const minY = Math.floor(centerTileY - h / (2 * tileScale) - 1);
+    const maxY = Math.ceil(centerTileY + h / (2 * tileScale) + 1);
+
+    for (let tx = minX; tx <= maxX; tx++) {
+      for (let ty = minY; ty <= maxY; ty++) {
+        if (ty < 0 || ty >= worldSize) continue;
+        const wrappedX = ((tx % worldSize) + worldSize) % worldSize;
+        const key = `labels/${z}/${wrappedX}/${ty}`;
+        const cached = this.tileCache.get(key);
+        const drawX = w * 0.5 + (tx - centerTileX) * tileScale;
+        const drawY = h * 0.5 + (ty - centerTileY) * tileScale;
+
+        if (cached instanceof HTMLImageElement) {
+          this.ctx.drawImage(cached, drawX, drawY, tileScale + 0.5, tileScale + 0.5);
+        } else if (!cached) {
+          this.tileCache.set(key, 'loading');
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            this.tileCache.set(key, img);
+            this.draw();
+          };
+          img.onerror = () => this.tileCache.set(key, 'error');
+          img.src = LABELS_OVERLAY_URL(z, wrappedX, ty);
         }
       }
     }

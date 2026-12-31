@@ -1,7 +1,7 @@
 import type { NepalRoute } from '../data/nepalRoutes';
 import type { MapBaseLayer } from './NepalWorldMap';
 
-const LIVE_TILE_URLS: Record<Exclude<MapBaseLayer, 'tactical'>, (z: number, x: number, y: number) => string> = {
+const LIVE_TILE_URLS: Record<'streets' | 'satellite' | 'topo', (z: number, x: number, y: number) => string> = {
   streets: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
   satellite: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
   topo: (z, x, y) => `https://tile.opentopomap.org/${z}/${x}/${y}.png`,
@@ -18,18 +18,18 @@ export class LiveNavigationMap {
   private ctx = this.canvas.getContext('2d')!;
   private coordsEl = document.getElementById('live-gps-coords')!;
 
-  private layer: Exclude<MapBaseLayer, 'tactical'> = 'streets';
+  private layer: 'streets' | 'satellite' | 'topo' = 'streets';
   private zoom = 15;
   private route: NepalRoute | null = null;
   private tileCache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
-  private onLayerChanged?: (layer: Exclude<MapBaseLayer, 'tactical'>) => void;
+  private onLayerChanged?: (layer: 'streets' | 'satellite' | 'topo') => void;
 
-  constructor(onLayerChanged?: (layer: Exclude<MapBaseLayer, 'tactical'>) => void) {
+  constructor(onLayerChanged?: (layer: 'streets' | 'satellite' | 'topo') => void) {
     this.onLayerChanged = onLayerChanged;
 
     document.querySelectorAll<HTMLButtonElement>('[data-live-layer]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const next = btn.dataset.liveLayer as Exclude<MapBaseLayer, 'tactical'>;
+        const next = btn.dataset.liveLayer as 'streets' | 'satellite' | 'topo';
         this.layer = next;
         document.querySelectorAll('[data-live-layer]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');

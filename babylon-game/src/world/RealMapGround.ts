@@ -17,7 +17,7 @@ export class RealMapGround {
   private centerTileY = 0;
   private tileMeters = 540;
   private readonly zoom = 16; // Street-level zoom showing every road, lane & highway!
-  private layer: Exclude<MapBaseLayer, 'tactical'> = 'streets';
+  private layer: 'streets' | 'satellite' | 'topo' = 'streets';
   private active = false;
 
   constructor(private scene: Scene) {
@@ -29,7 +29,7 @@ export class RealMapGround {
     return this.active;
   }
 
-  public activateAt(lat: number, lon: number, layer: Exclude<MapBaseLayer, 'tactical'> = 'streets'): void {
+  public activateAt(lat: number, lon: number, layer: 'streets' | 'satellite' | 'topo' = 'streets'): void {
     this.originLat = lat;
     this.originLon = lon;
     this.layer = layer;
@@ -50,7 +50,7 @@ export class RealMapGround {
     this.root.setEnabled(false);
   }
 
-  public setLayer(layer: Exclude<MapBaseLayer, 'tactical'>): void {
+  public setLayer(layer: 'streets' | 'satellite' | 'topo'): void {
     if (this.layer === layer) return;
     this.layer = layer;
     if (this.active) this.rebuildTileGrid();
