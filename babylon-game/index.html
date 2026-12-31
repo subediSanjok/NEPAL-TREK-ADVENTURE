@@ -179,17 +179,27 @@
             </div>
           </div>
 
-          <!-- Right: Start/End Summary & Full Day-by-Day Itinerary -->
+          <!-- Right: Custom Start/Destination Planner, Transport & Full Itinerary -->
           <div class="itinerary-sidebar">
             <div id="route-meta" class="route-meta"></div>
-            <div id="start-end-summary" class="start-end-box"></div>
+            <div class="trip-planner-box">
+              <label class="planner-row">
+                <span class="pin-start">FROM</span>
+                <select id="planner-from"></select>
+              </label>
+              <label class="planner-row">
+                <span class="pin-end">TO</span>
+                <select id="planner-to"></select>
+              </label>
+              <div id="start-end-summary" class="planner-summary"></div>
+            </div>
             <div class="vehicle-picker">
               <span>Choose Transport:</span>
               <button class="map-chip active" data-trip-vehicle="bike">Himalayan 450 Bike</button>
               <button class="map-chip" data-trip-vehicle="bus">Nepal Tourist Bus</button>
             </div>
             <div id="itinerary-list" class="itinerary-list"></div>
-            <button id="btn-start-from-stop" class="btn-primary">START 3D TREK FROM START POINT</button>
+            <button id="btn-start-from-stop" class="btn-primary" disabled>SELECT YOUR DESTINATION TO START</button>
           </div>
         </div>
       </div>

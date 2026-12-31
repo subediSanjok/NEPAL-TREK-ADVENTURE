@@ -81,8 +81,8 @@ export class GameApp {
     this.missions = new MissionSystem(this.scene, (msg) => this.controls.showToast(msg));
     this.liveGps = new LiveNavigationMap();
 
-    this.nepalMap = new NepalWorldMap((route, stop, vehicle) => {
-      this.startRealRoadTrip(route, stop, vehicle);
+    this.nepalMap = new NepalWorldMap((route, startStop, destStop, vehicle) => {
+      this.startRealRoadTrip(route, startStop, destStop, vehicle);
     });
 
     this.menu = new MainMenu(
@@ -181,10 +181,7 @@ export class GameApp {
    * Spawns you ON FOOT at the 3D Kathmandu Departure Plaza with BOTH the Realistic Bus and Realistic Bike
    * parked in their glowing boarding bays right in front of you so you can walk up and enter/ride!
    */
-  private startRealRoadTrip(route: NepalRoute, startStop: ItineraryStop, preferredVehicle: TripVehicleChoice): void {
-    const startIdx = Math.max(0, route.stops.indexOf(startStop));
-    const destStop = route.stops[Math.min(route.stops.length - 1, startIdx + 1)] ?? route.stops[route.stops.length - 1];
-
+  private startRealRoadTrip(route: NepalRoute, startStop: ItineraryStop, destStop: ItineraryStop, preferredVehicle: TripVehicleChoice): void {
     this.activeStartStop = startStop;
     this.activeDestStop = destStop;
     this.destinationReached = false;

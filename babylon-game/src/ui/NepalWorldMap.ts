@@ -30,6 +30,8 @@ export class NepalWorldMap {
   private itineraryList = document.getElementById('itinerary-list')!;
   private routeMeta = document.getElementById('route-meta')!;
   private startEndSummary = document.getElementById('start-end-summary')!;
+  private fromSelect = document.getElementById('planner-from') as HTMLSelectElement;
+  private toSelect = document.getElementById('planner-to') as HTMLSelectElement;
   private selectedStopBtn = document.getElementById('btn-start-from-stop') as HTMLButtonElement;
 
   private baseLayer: MapBaseLayer = 'streets';
@@ -37,6 +39,9 @@ export class NepalWorldMap {
   private activeRoute: NepalRoute = NEPAL_ROUTES[0];
   private selectedStopIndex = 0;
   private selectedVehicle: TripVehicleChoice = 'bike';
+  private allPlaces: ItineraryStop[] = [];
+  private chosenFrom: ItineraryStop | null = null;
+  private chosenTo: ItineraryStop | null = null;
 
   // Web Mercator viewport centered on Nepal (28.32°N, 84.35°E)
   private centerLat = 28.32;
@@ -47,12 +52,41 @@ export class NepalWorldMap {
   private dragging = false;
   private lastPointer = { x: 0, y: 0 };
   private isOpen = false;
-  private onLaunchFromStop: (route: NepalRoute, stop: ItineraryStop, vehicle: TripVehicleChoice) => void;
+  private onLaunchFromStop: (route: NepalRoute, startStop: ItineraryStop, destStop: ItineraryStop, vehicle: TripVehicleChoice) => void;
 
-  constructor(onLaunchFromStop: (route: NepalRoute, stop: ItineraryStop, vehicle: TripVehicleChoice) => void) {
+  constructor(onLaunchFromStop: (route: NepalRoute, startStop: ItineraryStop, destStop: ItineraryStop, vehicle: TripVehicleChoice) => void) {
     this.onLaunchFromStop = onLaunchFromStop;
+    this.buildPlacesCatalog();
     this.bindUI();
     this.renderItinerary();
+  }
+
+  private buildPlacesCatalog(): void {
+    const seen = new Set<string>();
+    const list: ItineraryStop[] = [];
+    for (const r of NEPAL_ROUTES) {
+      for (const s of r.stops) {
+        const clean = s.name.split('—')[0].trim();
+        if (seen.has(clean)) continue;
+        seen.add(clean);
+        list.push({ ...s, name: clean });
+      }
+    }
+    // Add extra popular Nepal travel hubs
+    const extras: ItineraryStop[] = [
+      { day: 1, name: 'Chitwan National Park (Sauraha)', lat: 27.5794, lon: 84.4945, elevationMeters: 170, mode: 'Motorcycle', distanceKm: 165, durationHours: '5 hrs', highlights: 'Subtropical jungle safari, Rapti River sunset, and Tharu culture.' },
+      { day: 1, name: 'Lumbini (Birthplace of Buddha)', lat: 27.4698, lon: 83.2757, elevationMeters: 150, mode: 'Motorcycle', distanceKm: 280, durationHours: '7 hrs', highlights: 'Maya Devi Temple, World Peace Pagoda, and monastic zone.' },
+      { day: 1, name: 'Nagarkot Sunrise Viewpoint', lat: 27.7174, lon: 85.5200, elevationMeters: 2175, mode: 'Motorcycle', distanceKm: 32, durationHours: '1.5 hrs', highlights: 'Himalayan ridge overlooking Langtang and Everest on clear mornings.' },
+    ];
+    for (const e of extras) {
+      if (!seen.has(e.name)) {
+        seen.add(e.name);
+        list.push(e);
+      }
+    }
+    this.allPlaces = list;
+    this.chosenFrom = this.allPlaces[0] ?? null; // Default: Kathmandu (Thamel)
+    this.chosenTo = null; // Traveller MUST pick where they want to go before starting!
   }
 
   public open(): void {
@@ -125,20 +159,53 @@ export class NepalWorldMap {
       routeTabs.appendChild(b);
     });
 
+    // Populate FROM & TO destination dropdowns
+    this.fromSelect.innerHTML = '';
+    this.toSelect.innerHTML = '<option value="">-- Choose where you want to go --</option>';
+    this.allPlaces.forEach((p, idx) => {
+      const optFrom = document.createElement('option');
+      optFrom.value = String(idx);
+      optFrom.textContent = `${p.name} (${p.elevationMeters} m)`;
+      this.fromSelect.appendChild(optFrom);
+
+      const optTo = document.createElement('option');
+      optTo.value = String(idx);
+      optTo.textContent = `${p.name} (${p.elevationMeters} m)`;
+      this.toSelect.appendChild(optTo);
+    });
+
+    this.fromSelect.addEventListener('change', () => {
+      this.chosenFrom = this.allPlaces[Number(this.fromSelect.value)] ?? null;
+      this.updatePlannerState();
+      this.draw();
+    });
+
+    this.toSelect.addEventListener('change', () => {
+      const v = this.toSelect.value;
+      this.chosenTo = v === '' ? null : (this.allPlaces[Number(v)] ?? null);
+      if (this.chosenTo) {
+        this.centerLat = this.chosenTo.lat;
+        this.centerLon = this.chosenTo.lon;
+        this.zoom = Math.max(this.zoom, 8.2);
+      }
+      this.updatePlannerState();
+      this.draw();
+    });
+
     // Vehicle Selector (Realistic Bike vs Realistic Nepal Tourist Bus)
     document.querySelectorAll<HTMLButtonElement>('[data-trip-vehicle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedVehicle = btn.dataset.tripVehicle as TripVehicleChoice;
         document.querySelectorAll('[data-trip-vehicle]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        this.renderItinerary();
+        this.updatePlannerState();
       });
     });
 
     this.selectedStopBtn.addEventListener('click', () => {
-      const stop = this.activeRoute.stops[this.selectedStopIndex] ?? this.activeRoute.stops[0];
+      if (!this.chosenFrom || !this.chosenTo || this.chosenFrom.name === this.chosenTo.name) return;
       this.close();
-      this.onLaunchFromStop(this.activeRoute, stop, this.selectedVehicle);
+      this.onLaunchFromStop(this.activeRoute, this.chosenFrom, this.chosenTo, this.selectedVehicle);
     });
 
     // Pan & Zoom on Map Canvas
@@ -215,18 +282,58 @@ export class NepalWorldMap {
       `;
       card.addEventListener('click', () => {
         this.selectedStopIndex = idx;
+        // Clicking any itinerary card sets it as your Destination (or Start if index 0)
+        const clean = stop.name.split('—')[0].trim();
+        const placeIdx = this.allPlaces.findIndex((p) => p.name === clean);
+        if (placeIdx >= 0) {
+          if (idx === 0) {
+            this.fromSelect.value = String(placeIdx);
+            this.chosenFrom = this.allPlaces[placeIdx];
+          } else {
+            this.toSelect.value = String(placeIdx);
+            this.chosenTo = this.allPlaces[placeIdx];
+          }
+        }
         this.centerLat = stop.lat;
         this.centerLon = stop.lon;
-        this.zoom = Math.max(this.zoom, 9.6);
+        this.zoom = Math.max(this.zoom, 9.2);
         this.renderItinerary();
         this.draw();
       });
       this.itineraryList.appendChild(card);
     });
 
-    const sel = r.stops[this.selectedStopIndex] ?? r.stops[0];
+    this.updatePlannerState();
+  }
+
+  private updatePlannerState(): void {
+    const valid = Boolean(this.chosenFrom && this.chosenTo && this.chosenFrom.name !== this.chosenTo.name);
+    this.selectedStopBtn.disabled = !valid;
+
+    if (!this.chosenFrom || !this.chosenTo) {
+      this.startEndSummary.textContent = 'Please select your destination (TO) above or click a stop below to begin.';
+      this.selectedStopBtn.textContent = 'SELECT DESTINATION TO START TRIP';
+      return;
+    }
+
+    if (this.chosenFrom.name === this.chosenTo.name) {
+      this.startEndSummary.textContent = 'Start and Destination cannot be the same place.';
+      this.selectedStopBtn.textContent = 'CHOOSE A DIFFERENT DESTINATION';
+      return;
+    }
+
+    const km = Math.round(this.haversineKm(this.chosenFrom.lat, this.chosenFrom.lon, this.chosenTo.lat, this.chosenTo.lon) * 1.35);
     const vehLbl = this.selectedVehicle === 'bus' ? 'TOURIST BUS' : 'HIMALAYAN BIKE';
-    this.selectedStopBtn.textContent = `START ${vehLbl} TRIP ON REAL MAP (${sel.name.split('—')[0].trim().toUpperCase()})`;
+    this.startEndSummary.textContent = `Est. Road Distance: ~${km} km · Target Elevation: ${this.chosenTo.elevationMeters.toLocaleString('en-US')} m`;
+    this.selectedStopBtn.textContent = `START ${vehLbl}: ${this.chosenFrom.name.toUpperCase()} → ${this.chosenTo.name.toUpperCase()}`;
+  }
+
+  private haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
   private resizeCanvas(): void {
@@ -358,6 +465,20 @@ export class NepalWorldMap {
         ctx.fillStyle = isStart ? '#6ef2a5' : isEnd ? '#ff8b94' : '#ffffff';
         ctx.fillText(label, x - tw * 0.5, y - 13);
       });
+
+      // Highlight traveller's custom FROM -> TO trip line & pins on the map!
+      if (this.chosenFrom && this.chosenTo && this.chosenFrom.name !== this.chosenTo.name) {
+        const [fx, fy] = this.project(this.chosenFrom.lat, this.chosenFrom.lon, w, h);
+        const [tx, ty] = this.project(this.chosenTo.lat, this.chosenTo.lon, w, h);
+        ctx.save();
+        ctx.strokeStyle = '#6ef2a5';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 
