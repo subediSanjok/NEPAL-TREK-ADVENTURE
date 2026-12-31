@@ -125,7 +125,11 @@ export class MotorcycleController {
     return p;
   }
 
-  public update(dt: number, throttle: number, steer: number): BikeTelemetry {
+  public setVisible(visible: boolean): void {
+    this.root.setEnabled(visible);
+  }
+
+  public update(dt: number, throttle: number, steer: number, customGroundY?: (x: number, z: number) => number): BikeTelemetry {
     if (this.mounted) {
       if (throttle > 0.05 && this.fuel > 0) {
         this.speed = Math.min(GAME_CONFIG.bikeMaxSpeed, this.speed + throttle * GAME_CONFIG.bikeAccel * dt);
@@ -147,20 +151,23 @@ export class MotorcycleController {
 
       const fwdX = Math.sin(this.root.rotation.y);
       const fwdZ = Math.cos(this.root.rotation.y);
-      const half = GAME_CONFIG.worldSize * 0.5 - 8;
-      const nx = Math.max(-half, Math.min(half, this.root.position.x + fwdX * this.speed * dt));
-      const nz = Math.max(-half, Math.min(half, this.root.position.z + fwdZ * this.speed * dt));
-      const ny = heightAt(nx, nz);
+      let nx = this.root.position.x + fwdX * this.speed * dt;
+      let nz = this.root.position.z + fwdZ * this.speed * dt;
+      if (!customGroundY) {
+        const half = GAME_CONFIG.worldSize * 0.5 - 8;
+        nx = Math.max(-half, Math.min(half, nx));
+        nz = Math.max(-half, Math.min(half, nz));
+      }
+      const sampleY = customGroundY ?? heightAt;
+      const ny = sampleY(nx, nz);
 
-      // Prevent riding deep into the lake
-      if (ny >= GAME_CONFIG.waterLevelY - 0.1) {
+      if (customGroundY || ny >= GAME_CONFIG.waterLevelY - 0.1) {
         this.root.position.set(nx, ny, nz);
       } else {
         this.speed *= 0.2;
       }
 
-      // Terrain slope pitch
-      const aheadY = heightAt(nx + fwdX * 1.2, nz + fwdZ * 1.2);
+      const aheadY = sampleY(nx + fwdX * 1.2, nz + fwdZ * 1.2);
       const pitch = Math.atan2(ny - aheadY, 1.2);
       this.chassisTilt.rotation.x += (pitch - this.chassisTilt.rotation.x) * Math.min(1, dt * 8);
 

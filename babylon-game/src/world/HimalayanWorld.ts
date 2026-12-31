@@ -31,6 +31,9 @@ export class HimalayanWorld {
   public shadowGenerator!: ShadowGenerator;
   private prayerFlags: { mesh: Mesh; phase: number }[] = [];
   private waterBump!: DynamicTexture;
+  private terrainMesh: Mesh | null = null;
+  private lakeMesh: Mesh | null = null;
+  private worldMeshes: Mesh[] = [];
 
   constructor(private scene: Scene) {
     this.setupLightingAndSky();
@@ -43,6 +46,12 @@ export class HimalayanWorld {
 
   public addShadowCaster(mesh: Mesh): void {
     this.shadowGenerator.addShadowCaster(mesh, true);
+  }
+
+  public setValleyVisible(visible: boolean): void {
+    if (this.terrainMesh) this.terrainMesh.setEnabled(visible);
+    if (this.lakeMesh) this.lakeMesh.setEnabled(visible);
+    for (const m of this.worldMeshes) m.setEnabled(visible);
   }
 
   private setupLightingAndSky(): void {
@@ -161,6 +170,7 @@ export class HimalayanWorld {
     mesh.material = mat;
     mesh.receiveShadows = true;
     mesh.freezeWorldMatrix();
+    this.terrainMesh = mesh;
   }
 
   private buildLakeAndPier(): void {
@@ -179,6 +189,7 @@ export class HimalayanWorld {
     waterMat.alpha = 0.90;
     lake.material = waterMat;
     lake.freezeWorldMatrix();
+    this.lakeMesh = lake;
 
     // Wooden Lakeside Pier
     const woodTex = ProceduralTextures.createWoodPlanks(this.scene);

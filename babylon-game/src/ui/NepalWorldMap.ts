@@ -1,6 +1,7 @@
 import { MAJOR_PEAKS, NEPAL_BORDER_COORDS, NEPAL_ROUTES, type ItineraryStop, type NepalRoute } from '../data/nepalRoutes';
 
 export type MapBaseLayer = 'topo' | 'satellite' | 'streets' | 'tactical';
+export type TripVehicleChoice = 'bike' | 'bus';
 
 interface LayerOverlays {
   border: boolean;
@@ -29,10 +30,11 @@ export class NepalWorldMap {
   private startEndSummary = document.getElementById('start-end-summary')!;
   private selectedStopBtn = document.getElementById('btn-start-from-stop') as HTMLButtonElement;
 
-  private baseLayer: MapBaseLayer = 'topo';
+  private baseLayer: MapBaseLayer = 'streets';
   private overlays: LayerOverlays = { border: true, route: true, peaks: true, elevationBelts: false };
   private activeRoute: NepalRoute = NEPAL_ROUTES[0];
   private selectedStopIndex = 0;
+  private selectedVehicle: TripVehicleChoice = 'bike';
 
   // Web Mercator viewport centered on Nepal (28.32°N, 84.35°E)
   private centerLat = 28.32;
@@ -43,9 +45,9 @@ export class NepalWorldMap {
   private dragging = false;
   private lastPointer = { x: 0, y: 0 };
   private isOpen = false;
-  private onLaunchFromStop: (route: NepalRoute, stop: ItineraryStop) => void;
+  private onLaunchFromStop: (route: NepalRoute, stop: ItineraryStop, vehicle: TripVehicleChoice) => void;
 
-  constructor(onLaunchFromStop: (route: NepalRoute, stop: ItineraryStop) => void) {
+  constructor(onLaunchFromStop: (route: NepalRoute, stop: ItineraryStop, vehicle: TripVehicleChoice) => void) {
     this.onLaunchFromStop = onLaunchFromStop;
     this.bindUI();
     this.renderItinerary();
@@ -121,10 +123,20 @@ export class NepalWorldMap {
       routeTabs.appendChild(b);
     });
 
+    // Vehicle Selector (Realistic Bike vs Realistic Nepal Tourist Bus)
+    document.querySelectorAll<HTMLButtonElement>('[data-trip-vehicle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedVehicle = btn.dataset.tripVehicle as TripVehicleChoice;
+        document.querySelectorAll('[data-trip-vehicle]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.renderItinerary();
+      });
+    });
+
     this.selectedStopBtn.addEventListener('click', () => {
       const stop = this.activeRoute.stops[this.selectedStopIndex] ?? this.activeRoute.stops[0];
       this.close();
-      this.onLaunchFromStop(this.activeRoute, stop);
+      this.onLaunchFromStop(this.activeRoute, stop, this.selectedVehicle);
     });
 
     // Pan & Zoom on Map Canvas
@@ -211,7 +223,8 @@ export class NepalWorldMap {
     });
 
     const sel = r.stops[this.selectedStopIndex] ?? r.stops[0];
-    this.selectedStopBtn.textContent = `START 3D TREK FROM: ${sel.name.toUpperCase()}`;
+    const vehLbl = this.selectedVehicle === 'bus' ? 'TOURIST BUS' : 'HIMALAYAN BIKE';
+    this.selectedStopBtn.textContent = `START ${vehLbl} TRIP ON REAL MAP (${sel.name.split('—')[0].trim().toUpperCase()})`;
   }
 
   private resizeCanvas(): void {

@@ -71,15 +71,35 @@
       <div id="hud-toast" class="hud-toast hidden"></div>
       <div id="hud-prompt" class="hud-prompt hidden">[E] Ride Himalayan 450 Motorcycle</div>
 
+      <!-- Bottom-Left: Live Real-Road GPS Map (shown when Real-Map Trip starts) -->
+      <div id="live-gps-panel" class="live-gps-panel hidden">
+        <div class="live-gps-header">
+          <span id="live-gps-coords">Kathmandu · 27.7172°N, 85.3240°E</span>
+          <div class="live-gps-btns">
+            <button class="map-chip active" data-live-layer="streets">Roads</button>
+            <button class="map-chip" data-live-layer="satellite">Sat</button>
+            <button class="map-chip" data-live-layer="topo">Topo</button>
+            <button id="btn-live-zoom-in" class="btn-mini">+</button>
+            <button id="btn-live-zoom-out" class="btn-mini">-</button>
+          </div>
+        </div>
+        <canvas id="live-gps-canvas" width="320" height="220"></canvas>
+        <div class="live-gps-footer">
+          <button id="btn-switch-bike" class="btn-mini">Bike [K]</button>
+          <button id="btn-switch-bus" class="btn-mini">Bus [B]</button>
+          <button id="btn-bus-horn" class="btn-mini">Horn [H]</button>
+        </div>
+      </div>
+
       <!-- Bottom-Right: Contextual Motorcycle Speedometer OR On-Foot Controls -->
       <div id="bike-hud" class="hud-card hud-bottomright hidden">
-        <div class="bike-header">HIMALAYAN 450 · <span id="bike-gear">GEAR N</span></div>
+        <div class="bike-header"><span id="vehicle-name">HIMALAYAN 450</span> · <span id="bike-gear">GEAR N</span></div>
         <div class="bike-speed"><span id="bike-speed">0</span> <small>km/h</small></div>
         <div class="bar-row">
           <span>FUEL</span>
           <div class="bar-track"><div id="bar-fuel" class="bar-fill bar-gold"></div></div>
         </div>
-        <div class="bike-hint">[W/S] Throttle/Brake · [A/D] Lean Steer · [E] Park</div>
+        <div class="bike-hint">[W/S] Throttle/Brake · [A/D] Steer · [K] Bike · [B] Bus · [H] Horn</div>
       </div>
 
       <div id="foot-hint" class="hud-hint">
@@ -115,9 +135,9 @@
           <div class="map-viewport">
             <canvas id="nepal-map-canvas"></canvas>
             <div class="map-layer-bar">
-              <button class="map-chip active" data-base-layer="topo">Topographic</button>
+              <button class="map-chip active" data-base-layer="streets">All Roads / OSM</button>
+              <button class="map-chip" data-base-layer="topo">Topographic</button>
               <button class="map-chip" data-base-layer="satellite">Satellite</button>
-              <button class="map-chip" data-base-layer="streets">Roads / OSM</button>
               <button class="map-chip" data-base-layer="tactical">Tactical Offline</button>
             </div>
             <div class="map-overlay-toggles">
@@ -137,6 +157,11 @@
           <div class="itinerary-sidebar">
             <div id="route-meta" class="route-meta"></div>
             <div id="start-end-summary" class="start-end-box"></div>
+            <div class="vehicle-picker">
+              <span>Choose Transport:</span>
+              <button class="map-chip active" data-trip-vehicle="bike">Himalayan 450 Bike</button>
+              <button class="map-chip" data-trip-vehicle="bus">Nepal Tourist Bus</button>
+            </div>
             <div id="itinerary-list" class="itinerary-list"></div>
             <button id="btn-start-from-stop" class="btn-primary">START 3D TREK FROM START POINT</button>
           </div>
