@@ -9,6 +9,8 @@ export interface HudSnapshot {
   level: number;
   npr: number;
   headingDeg: number;
+  /** Small line above the objective, for example "PHASE 2 OF 4 · VEHICLE". */
+  missionKicker?: string;
   missionTitle: string;
   missionDistMeters: number | null;
   playerX: number;
@@ -38,8 +40,13 @@ export class MobileControls {
   private nprEl = document.getElementById('hud-npr')!;
   private staminaBar = document.getElementById('bar-stamina')!;
   private compassEl = document.getElementById('hud-compass')!;
+  private missionKickerEl = document.getElementById('hud-mission-kicker')!;
   private missionTitleEl = document.getElementById('hud-mission-title')!;
   private missionDistEl = document.getElementById('hud-mission-dist')!;
+  private phaseCardEl = document.getElementById('phase-card')!;
+  private phaseCardTitleEl = document.getElementById('phase-card-title')!;
+  private phaseCardSubEl = document.getElementById('phase-card-sub')!;
+  private phaseCardTimer = 0;
   private fpsEl = document.getElementById('hud-fps')!;
   private promptEl = document.getElementById('hud-prompt')!;
   private promptTextEl = document.getElementById('hud-prompt-text')!;
@@ -110,6 +117,14 @@ export class MobileControls {
     this.toastTimer = seconds;
   }
 
+  /** Shows a short card in the centre of the HUD when a new journey phase starts. */
+  public showPhaseCard(title: string, subtitle: string, seconds = 4.5): void {
+    this.phaseCardTitleEl.textContent = title;
+    this.phaseCardSubEl.textContent = subtitle;
+    this.phaseCardEl.classList.remove('hidden');
+    this.phaseCardTimer = seconds;
+  }
+
   public consumeInteract(): boolean {
     const v = this.interactQueued;
     this.interactQueued = false;
@@ -160,6 +175,7 @@ export class MobileControls {
     const card = dirs[Math.round(s.headingDeg / 45) % 8];
     this.compassEl.textContent = `${card} · ${String(Math.round(s.headingDeg)).padStart(3, '0')}°`;
 
+    if (s.missionKicker) this.missionKickerEl.textContent = s.missionKicker;
     this.missionTitleEl.textContent = s.missionTitle;
     this.missionDistEl.textContent =
       s.missionDistMeters === null
@@ -188,6 +204,11 @@ export class MobileControls {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastEl.classList.add('hidden');
+    }
+
+    if (this.phaseCardTimer > 0) {
+      this.phaseCardTimer -= dt;
+      if (this.phaseCardTimer <= 0) this.phaseCardEl.classList.add('hidden');
     }
 
     this.drawMiniMap(s.playerX, s.playerZ, s.headingDeg, s.missionX, s.missionZ);

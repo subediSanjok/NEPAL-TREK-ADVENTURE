@@ -6,10 +6,25 @@ export class MainMenu {
   private controlsPanel = document.getElementById('controls-panel')!;
   private rendererBadge = document.getElementById('renderer-badge')!;
 
-  constructor(onPlayClicked: () => void, onOpenMapClicked: () => void) {
+  constructor(
+    onPlayClicked: () => void,
+    onOpenMapClicked: () => void,
+    onExploreValleyClicked: () => void,
+    onCityModeClicked: () => void,
+  ) {
     document.getElementById('btn-play')!.addEventListener('click', () => {
       this.hide();
       onPlayClicked();
+    });
+
+    document.getElementById('btn-explore-valley')!.addEventListener('click', () => {
+      this.hide();
+      onExploreValleyClicked();
+    });
+
+    document.getElementById('btn-city-mode')!.addEventListener('click', () => {
+      this.hide();
+      onCityModeClicked();
     });
 
     document.getElementById('btn-open-map-menu')!.addEventListener('click', () => {

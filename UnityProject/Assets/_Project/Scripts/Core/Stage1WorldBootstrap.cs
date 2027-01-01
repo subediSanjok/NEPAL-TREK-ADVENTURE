@@ -23,20 +23,27 @@ namespace NepalTrek.Core
     /// Master scene bootstrapper wiring Stages 1–8 cleanly:
     /// Himalayan Terrain & Villages, Trekker & Survival, Motorcycle & Refuelling,
     /// Dynamic Weather, Nepali NPCs, Missions/XP, Networking/Voice Managers, and Mobile/PC HUD.
+    ///
+    /// One journey has four phases (JourneyPhaseSystem):
+    ///   1 Start   : at Kathmandu (Thamel) the player picks a bike, a car, or trek only.
+    ///   2 Vehicle : ride the vehicle on the road to Nayapul Trailhead. The road ends there.
+    ///   3 Trek    : walk on foot from the trailhead to Ghandruk Village.
+    ///   4 Arrival : trip reward from the server, then the next journey (reverse way) starts.
+    /// The vehicle never drives past the trailhead: the road limit is enforced here and on the server.
     /// </summary>
     public class Stage1WorldBootstrap : MonoBehaviour
     {
-        // Trip places must exist in the server `places` table (see backend/sql/002_postgres_backend.sql).
+        // Trip places must exist in the server `places` table (see backend/sql/002 and 004).
         private const string TripFromPlace = "Kathmandu (Thamel)";
+        private const string TripTrailheadPlace = "Nayapul Trailhead";
         private const string TripToPlace = "Ghandruk Village";
+
+        private const float TrailheadRadius = 18f;
+        private const float VillageRadius = 26f;
 
         private TrekInputReader _input;
         private PubgStyleHud _hud;
         private NepalBackendClient _backend;
-        private bool _mounted;
-        private string _tripId;
-        private string _tripFrom;
-        private float _tripRetryAt;
         private ThirdPersonCameraController _cameraController;
         private TrekVitalsSystem _vitals;
         private BackpackInventory _inventory;
@@ -46,8 +53,28 @@ namespace NepalTrek.Core
         private HimalayanTerrainGenerator _terrain;
         private DynamicWeatherSystem _weather;
         private MissionAndProgressionSystem _missions;
+        private JourneyPhaseSystem _journey;
         private VoiceChatManager _voice;
         private Transform _playerTransform;
+        private MotorcycleController _bike;
+        private CarController _car;
+
+        // Journey state
+        private bool _north = true;          // true: Kathmandu -> Ghandruk, false: Ghandruk -> Kathmandu
+        private bool _journeySelectShown;
+        private float _nextJourneyAt;
+        private bool _mounted;
+
+        // Server trip leg state
+        private string _legFrom;
+        private string _legTo;
+        private string _legVehicle;
+        private string _legTripId;
+        private bool _legEnded;
+        private Action _legOnEnd;
+        private float _legRetryAt;
+        private float _legStartRetryAt;
+        private bool _retryComplete;
 
         private void Start()
         {
@@ -61,6 +88,7 @@ namespace NepalTrek.Core
 
             var populator = worldRoot.AddComponent<NepalEnvironmentPopulator>();
             populator.Populate(_terrain);
+            JourneyRoadBuilder.Build(_terrain, worldRoot.transform);
 
             // 2. Input Reader & Mobile Touch HUD
             var inputGo = new GameObject("TrekInput");
@@ -125,8 +153,12 @@ namespace NepalTrek.Core
                 _cameraController = cam.gameObject.AddComponent<ThirdPersonCameraController>();
             _cameraController.Initialize(playerGo.transform, _input, 0f);
 
-            // 6. Stage 3 — Himalayan Adventure Motorcycle & Trailhead Refuel Bay
-            MotorcycleController bike = SpawnTrailheadMotorcycle(worldRoot.transform);
+            // 6. Stage 3 — Journey vehicles (bike + car) and trailhead fuel pump.
+            // Both start parked and hidden. The player picks one in the Start phase.
+            _bike = SpawnTrailheadMotorcycle(worldRoot.transform);
+            _car = SpawnTrailheadCar(worldRoot.transform);
+            _bike.gameObject.SetActive(false);
+            _car.gameObject.SetActive(false);
 
             // 7. Stage 4 & 5 — Regional Multiplayer, PlayFab Backend, Voice & Social Managers
             var servicesGo = new GameObject("OnlineServices");
@@ -136,6 +168,7 @@ namespace NepalTrek.Core
             servicesGo.AddComponent<SocialChatManager>();
             // Backend server (backend/ folder): sign in, mission claims, trip rewards, game-config.
             _backend = servicesGo.AddComponent<NepalBackendClient>();
+            _journey = servicesGo.AddComponent<JourneyPhaseSystem>();
 
             // 8. Stage 6 & 8 — Dynamic Weather, Nepali NPCs, Missions & Progression
             _weather = worldRoot.AddComponent<DynamicWeatherSystem>();
@@ -144,6 +177,7 @@ namespace NepalTrek.Core
             _missions = servicesGo.AddComponent<MissionAndProgressionSystem>();
             _missions.Initialize();
             _missions.BindBackend(_backend, () => _playerTransform != null ? _playerTransform.position : Vector3.zero, () => _mounted);
+            _missions.SetJourneyPhase(JourneyPhaseSystem.PhaseTag(JourneyPhase.Start));
 
             SpawnNepalNpcs(worldRoot.transform);
 
@@ -151,6 +185,9 @@ namespace NepalTrek.Core
             var hudGo = new GameObject("PubgStyleHud");
             _hud = hudGo.AddComponent<PubgStyleHud>();
             _hud.Initialize(controller, _terrain, cam.transform, _vitals, _inventory, detector, _missions, _weather, _voice, networkMgr, _backend);
+            _hud.SetJourney(_journey, NextTargetPosition, NextTargetLabel);
+            _hud.OnAccountOverlayClosed += HandleAccountOverlayClosed;
+            _journey.OnPhaseChanged += HandleJourneyPhaseChanged;
 
             // Server-driven UI colours and labels, mission rewards, and account sign-in.
             _backend.OnSignedIn += HandleBackendSignedIn;
@@ -176,19 +213,15 @@ namespace NepalTrek.Core
             };
             _weather.OnWeatherChanged += state => _hud.ShowToast($"Himalayan Weather: {state}", 2.5f);
             _missions.OnProgressionMessage += msg => _hud.ShowToast(msg, 4.5f);
-            bike.OnBikeMessage += msg => _hud.ShowToast(msg, 4f);
-            bike.OnMountStateChanged += (mounted, b) =>
-            {
-                _mounted = mounted;
-                _hud.SetActiveMotorcycle(mounted ? b : null);
-                if (_cameraController != null) _cameraController.Initialize(mounted ? b.transform : _playerTransform, _input, _cameraController.transform.eulerAngles.y);
-                if (mounted) _missions.CompleteMission("ride_moto");
-            };
+            _bike.OnBikeMessage += msg => _hud.ShowToast(msg, 4f);
+            _bike.OnMountStateChanged += (mounted, b) => HandleVehicleMountChanged(mounted, b);
+            _car.OnCarMessage += msg => _hud.ShowToast(msg, 4f);
+            _car.OnMountStateChanged += (mounted, c) => HandleVehicleMountChanged(mounted, c);
 
             TrekInteractablePoint.OnWorldInfoMessage += HandleWorldInfoMessage;
             NepalNpcController.OnNpcDialogue += HandleWorldInfoMessage;
 
-            _hud.ShowToast("Welcome to Nepal! Trek north to Ghandruk or ride the Himalayan 450 motorcycle.", 5f);
+            _hud.ShowToast("Welcome to Nepal! Choose your journey at Kathmandu (Thamel).", 5f);
 
             // Sign in when needed. A saved token is restored and the profile comes from the server.
             if (_backend.IsSignedIn)
@@ -224,7 +257,7 @@ namespace NepalTrek.Core
             bikeGo.transform.position = new Vector3(bx, by, bz);
 
             var bike = bikeGo.AddComponent<MotorcycleController>();
-            bike.Initialize(_input, new Color(0.84f, 0.56f, 0.14f));
+            bike.Initialize(_input, new Color(0.84f, 0.56f, 0.14f), _terrain);
 
             // Trailhead Fuel Pump next to bike
             float fx = bx + 3.2f;
@@ -242,6 +275,17 @@ namespace NepalTrek.Core
             station.Initialize(bike);
 
             return bike;
+        }
+
+        private CarController SpawnTrailheadCar(Transform parent)
+        {
+            var carGo = new GameObject("HimalayanCab_Car");
+            carGo.transform.SetParent(parent, false);
+            carGo.transform.position = _terrain.SpawnPosition + new Vector3(-5.0f, 0.4f, 3.0f);
+
+            var car = carGo.AddComponent<CarController>();
+            car.Initialize(_input, new Color(0.20f, 0.42f, 0.62f), _terrain);
+            return car;
         }
 
         private void SpawnNepalNpcs(Transform parent)
@@ -330,20 +374,264 @@ namespace NepalTrek.Core
                 }
             }
 
-            // Check Ghandruk Overlook mission arrival
-            if (_missions != null && _terrain != null && _playerTransform != null)
-            {
-                if (Vector3.Distance(_playerTransform.position, _terrain.UpperVillagePosition) < 22f)
-                {
-                    _missions.CompleteMission("reach_ghandruk");
-                }
-            }
-
-            // Server trips: trailhead (Kathmandu) <-> Ghandruk. Rewards come from the server.
-            UpdateBackendTrip();
+            // Journey phases, trailhead / village arrival, server trip legs.
+            UpdateJourney();
+            UpdateLegRequests();
         }
 
-        // ---------- backend account and trips ----------
+        // ---------- journey phases ----------
+
+        /// <summary>Opens the journey start overlay when the player is in the Start phase.</summary>
+        private void HandleAccountOverlayClosed()
+        {
+            OpenJourneySelect();
+        }
+
+        private void OpenJourneySelect()
+        {
+            if (_hud == null || _journey == null || _journeySelectShown) return;
+            if (_journey.Phase != JourneyPhase.Start) return;
+            if (_playerTransform == null || _terrain == null) return;
+
+            _journeySelectShown = true;
+            string from = _north ? TripFromPlace : TripToPlace;
+            string to = _north ? TripToPlace : TripFromPlace;
+            if (_cameraController != null) _cameraController.SetCameraLocked(true);
+            _hud.ShowJourneySelect(HandleVehicleChoice, "TRAVEL FROM " + from.ToUpperInvariant() + " TO " + to.ToUpperInvariant());
+        }
+
+        /// <summary>The player picked 'bike', 'car' or 'trek' in the journey start overlay.</summary>
+        private void HandleVehicleChoice(string vehicleId)
+        {
+            _journeySelectShown = false;
+            if (_journey == null || _terrain == null || _playerTransform == null) return;
+            if (string.IsNullOrEmpty(vehicleId)) vehicleId = JourneyPhaseSystem.VehicleBike;
+            if (_cameraController != null) _cameraController.SetCameraLocked(false);
+
+            bool byVehicle = vehicleId == JourneyPhaseSystem.VehicleBike || vehicleId == JourneyPhaseSystem.VehicleCar;
+
+            if (_north)
+            {
+                if (byVehicle)
+                {
+                    ActivateVehicle(vehicleId, _playerTransform.position);
+                    StartLeg(TripFromPlace, TripTrailheadPlace, vehicleId);
+                    _journey.BeginVehiclePhase(vehicleId);
+                }
+                else
+                {
+                    StartLeg(TripFromPlace, TripToPlace, JourneyPhaseSystem.VehicleNone);
+                    _journey.BeginTrekPhase(JourneyPhaseSystem.VehicleNone);
+                }
+            }
+            else
+            {
+                if (byVehicle)
+                {
+                    // Going south: walk down to the trailhead first, then drive to Kathmandu.
+                    StartLeg(TripToPlace, TripTrailheadPlace, JourneyPhaseSystem.VehicleNone);
+                    _journey.BeginTrekPhase(vehicleId);
+                }
+                else
+                {
+                    StartLeg(TripToPlace, TripFromPlace, JourneyPhaseSystem.VehicleNone);
+                    _journey.BeginTrekPhase(JourneyPhaseSystem.VehicleNone);
+                }
+            }
+        }
+
+        private void HandleJourneyPhaseChanged(JourneyPhase phase)
+        {
+            if (_missions != null) _missions.SetJourneyPhase(JourneyPhaseSystem.PhaseTag(phase));
+
+            // The vehicle stays parked once the vehicle phase is over.
+            bool lockVehicles = phase != JourneyPhase.Vehicle;
+            if (_bike != null) _bike.SetJourneyLocked(lockVehicles);
+            if (_car != null) _car.SetJourneyLocked(lockVehicles);
+
+            if (_hud == null) return;
+
+            if (phase == JourneyPhase.Vehicle)
+            {
+                string name = _journey != null && _journey.SelectedVehicleId == JourneyPhaseSystem.VehicleCar ? "HIMALAYAN CAB" : "HIMALAYAN 450";
+                _hud.ShowPhaseCard("PHASE 2 OF 4 · VEHICLE", "Ride the " + name + " to Nayapul Trailhead. Press E to mount. The road ends there.", 4.5f);
+            }
+            else if (phase == JourneyPhase.Trek)
+            {
+                string where = _north
+                    ? "Ghandruk Village"
+                    : (_journey != null && _journey.HasVehicle ? "Nayapul Trailhead" : "Kathmandu (Thamel)");
+                _hud.ShowPhaseCard("PHASE 3 OF 4 · TREKKING", "Walk on foot to " + where + ". Watch your water, energy and altitude.", 4.5f);
+            }
+            else if (phase == JourneyPhase.Arrival)
+            {
+                _nextJourneyAt = Time.unscaledTime + 6f;
+                string where = _north ? "Ghandruk Village" : "Kathmandu (Thamel)";
+                _hud.ShowPhaseCard("PHASE 4 OF 4 · ARRIVED", "You reached " + where + ". Your trip reward is saved on the server.", 5f);
+            }
+        }
+
+        private void UpdateJourney()
+        {
+            if (_journey == null || _playerTransform == null || _terrain == null) return;
+
+            JourneyPhase phase = _journey.Phase;
+
+            if (phase == JourneyPhase.Arrival)
+            {
+                if (_nextJourneyAt > 0f && Time.unscaledTime >= _nextJourneyAt)
+                {
+                    _nextJourneyAt = 0f;
+                    _north = !_north;
+                    _journey.ResetToStart();
+                    OpenJourneySelect();
+                }
+                return;
+            }
+
+            // A leg is still being saved on the server. Wait for its answer.
+            if (_legEnded) return;
+
+            Vector3 position = _playerTransform.position;
+
+            if (phase == JourneyPhase.Vehicle)
+            {
+                Vector3 target = _north ? _terrain.TrailheadPosition : _terrain.SpawnPosition;
+                if (_mounted || Vector3.Distance(position, target) >= TrailheadRadius) return;
+
+                if (_north)
+                {
+                    string vehicleId = _journey.SelectedVehicleId;
+                    FinishLeg(() =>
+                    {
+                        if (_journey == null) return;
+                        StartLeg(TripTrailheadPlace, TripToPlace, JourneyPhaseSystem.VehicleNone);
+                        _journey.BeginTrekPhase(vehicleId);
+                    });
+                }
+                else
+                {
+                    FinishLeg(() =>
+                    {
+                        if (_journey == null) return;
+                        _journey.CompleteJourney();
+                    });
+                }
+            }
+            else if (phase == JourneyPhase.Trek)
+            {
+                bool hasVehicle = _journey.HasVehicle;
+                Vector3 target = _north
+                    ? _terrain.UpperVillagePosition
+                    : (hasVehicle ? _terrain.TrailheadPosition : _terrain.SpawnPosition);
+                float radius = _north ? VillageRadius : (hasVehicle ? TrailheadRadius : 30f);
+                if (Vector3.Distance(position, target) >= radius) return;
+
+                if (_north)
+                {
+                    if (_missions != null) _missions.CompleteMission("reach_ghandruk");
+                    FinishLeg(() =>
+                    {
+                        if (_journey == null) return;
+                        _journey.CompleteJourney();
+                    });
+                }
+                else if (hasVehicle)
+                {
+                    string vehicleId = _journey.SelectedVehicleId;
+                    FinishLeg(() =>
+                    {
+                        if (_journey == null || _terrain == null) return;
+                        ActivateVehicle(vehicleId, _terrain.TrailheadPosition);
+                        StartLeg(TripTrailheadPlace, TripFromPlace, vehicleId);
+                        _journey.BeginVehiclePhase(vehicleId);
+                    });
+                }
+                else
+                {
+                    FinishLeg(() =>
+                    {
+                        if (_journey == null) return;
+                        _journey.CompleteJourney();
+                    });
+                }
+            }
+        }
+
+        /// <summary>Puts the chosen vehicle on the road near the player. The other vehicle stays hidden.</summary>
+        private void ActivateVehicle(string vehicleId, Vector3 near)
+        {
+            if (_terrain == null || _bike == null || _car == null) return;
+
+            _bike.gameObject.SetActive(false);
+            _car.gameObject.SetActive(false);
+
+            float zOffset = _north ? 1.5f : -3f;
+            float z = Mathf.Clamp(near.z + zOffset, HimalayanTerrainGenerator.RoadStartZ - 2f, HimalayanTerrainGenerator.RoadEndZ - 1f);
+            float x = _terrain.GetTrailCenterX(z) + 3.4f;
+            float y = _terrain.SampleGroundHeight(x, z) + 0.35f;
+            Vector3 pos = new Vector3(x, y, z);
+
+            if (vehicleId == JourneyPhaseSystem.VehicleCar)
+            {
+                _car.gameObject.SetActive(true);
+                _car.transform.position = pos;
+                _car.transform.rotation = Quaternion.identity;
+                _car.ResetPhysics();
+            }
+            else
+            {
+                _bike.gameObject.SetActive(true);
+                _bike.transform.position = pos;
+                _bike.transform.rotation = Quaternion.identity;
+                _bike.ResetPhysics();
+            }
+        }
+
+        private void HandleVehicleMountChanged(bool mounted, IRideableVehicle vehicle)
+        {
+            _mounted = mounted;
+            _hud.SetActiveVehicle(mounted ? vehicle : null);
+            if (mounted && _missions != null) _missions.CompleteMission("ride_moto");
+            if (_cameraController != null)
+            {
+                Transform follow = mounted && vehicle != null ? vehicle.Transform : _playerTransform;
+                _cameraController.Initialize(follow, _input, _cameraController.transform.eulerAngles.y);
+            }
+        }
+
+        /// <summary>Next place the HUD arrow points to.</summary>
+        private Vector3 NextTargetPosition()
+        {
+            if (_journey == null || _terrain == null) return _playerTransform != null ? _playerTransform.position : Vector3.zero;
+            switch (_journey.Phase)
+            {
+                case JourneyPhase.Vehicle:
+                    return _north ? _terrain.TrailheadPosition : _terrain.SpawnPosition;
+                case JourneyPhase.Trek:
+                    if (_north) return _terrain.UpperVillagePosition;
+                    return _journey.HasVehicle ? _terrain.TrailheadPosition : _terrain.SpawnPosition;
+                default:
+                    return _playerTransform != null ? _playerTransform.position : Vector3.zero;
+            }
+        }
+
+        private string NextTargetLabel()
+        {
+            if (_journey == null) return string.Empty;
+            switch (_journey.Phase)
+            {
+                case JourneyPhase.Vehicle:
+                    return _north ? "NAYAPUL TRAILHEAD" : "KATHMANDU";
+                case JourneyPhase.Trek:
+                    if (_north) return "GHANDRUK VILLAGE";
+                    return _journey.HasVehicle ? "NAYAPUL TRAILHEAD" : "KATHMANDU";
+                default:
+                    return "GET READY";
+            }
+        }
+
+        // ---------- backend account and server trip legs ----------
 
         private void HandleBackendSignedIn(BackendUser user, BackendProfile profile)
         {
@@ -351,92 +639,149 @@ namespace NepalTrek.Core
                 GameManager.Instance.PlayerDisplayName = user.username;
             if (_missions != null) _missions.ApplyServerProfile(profile);
 
-            _tripId = null;
-            _tripFrom = null;
-            _tripRetryAt = 0f;
+            ClearLeg();
             if (_hud != null) _hud.ShowToast("Signed in as " + (user != null ? user.username : "Trekker") + ".", 3.5f);
-            BeginNextTrip();
+            OpenJourneySelect();
         }
 
         private void HandleBackendSignedOut()
         {
-            _tripId = null;
-            _tripFrom = null;
+            ClearLeg();
             if (_missions != null) _missions.ResetServerSession();
             if (_hud != null) _hud.ShowToast("Signed out. Mission and trip rewards need sign-in.", 4f);
         }
 
-        private void BeginNextTrip()
+        /// <summary>Starts a server trip for the current leg (from -> to). Safe when signed out.</summary>
+        private void StartLeg(string from, string to, string vehicle)
         {
-            if (_backend == null || !_backend.IsSignedIn || _playerTransform == null || _terrain == null) return;
+            ClearLeg();
+            _legFrom = from;
+            _legTo = to;
+            _legVehicle = vehicle;
 
-            // Start from the side the player is closer to. Then a round trip is possible.
-            float toGhandruk = Vector3.Distance(_playerTransform.position, _terrain.UpperVillagePosition);
-            float toTrailhead = Vector3.Distance(_playerTransform.position, _terrain.SpawnPosition);
-            string from = toGhandruk < toTrailhead ? TripToPlace : TripFromPlace;
+            if (_backend == null || !_backend.IsSignedIn) return;
+            RequestTripStart();
+        }
 
-            _tripFrom = from;
-            _tripId = null;
+        private void RequestTripStart()
+        {
+            if (_backend == null || !_backend.IsSignedIn || string.IsNullOrEmpty(_legFrom)) return;
+            string from = _legFrom;
+            _legStartRetryAt = Time.unscaledTime + 10f;
             _backend.StartTrip(from, (ok, message, tripId) =>
             {
+                if (this == null) return;
+                if (_legFrom != from) return; // the leg changed while the request was running
                 if (ok && !string.IsNullOrEmpty(tripId))
                 {
-                    _tripId = tripId;
+                    _legTripId = tripId;
+                    _legStartRetryAt = 0f;
+                    if (_legEnded) FinishLeg(_legOnEnd);
                 }
                 else
                 {
-                    _tripRetryAt = Time.unscaledTime + 10f;
+                    _legStartRetryAt = Time.unscaledTime + 10f;
                     if (_hud != null) _hud.ShowToast("Trip not started: " + message, 3f);
                 }
             });
         }
 
-        private void UpdateBackendTrip()
+        /// <summary>Ends the current leg: asks the server for the reward, then runs onDone.</summary>
+        private void FinishLeg(Action onDone)
         {
-            if (_backend == null || !_backend.IsSignedIn || _terrain == null || _playerTransform == null) return;
-            if (Time.unscaledTime < _tripRetryAt) return;
-            if (string.IsNullOrEmpty(_tripId))
+            _legOnEnd = onDone;
+            _legEnded = true;
+
+            // Offline or no leg: continue without a reward.
+            if (_backend == null || !_backend.IsSignedIn || string.IsNullOrEmpty(_legFrom))
             {
-                BeginNextTrip();
+                ClearLeg();
+                onDone?.Invoke();
                 return;
             }
 
-            string toPlace = null;
-            if (_tripFrom == TripFromPlace && Vector3.Distance(_playerTransform.position, _terrain.UpperVillagePosition) < 26f)
-                toPlace = TripToPlace;
-            else if (_tripFrom == TripToPlace && Vector3.Distance(_playerTransform.position, _terrain.SpawnPosition) < 30f)
-                toPlace = TripFromPlace;
-            if (toPlace == null) return;
+            // The trip start request is still running or will be retried. Its callback calls FinishLeg again.
+            if (string.IsNullOrEmpty(_legTripId)) return;
 
-            string tripId = _tripId;
-            string vehicle = _mounted ? "bike" : "trek";
-            _tripRetryAt = Time.unscaledTime + 4f;
+            SendCompleteLeg(_legTripId, _legTo, _legVehicle);
+        }
+
+        private void SendCompleteLeg(string tripId, string toPlace, string vehicle)
+        {
+            _legRetryAt = Time.unscaledTime + 3f; // wait while the request is running
             _backend.CompleteTrip(tripId, toPlace, vehicle, (ok, message, reward) =>
             {
+                if (this == null || _legTripId != tripId) return;
+
                 if (ok && reward != null)
                 {
                     if (_missions != null) _missions.ApplyServerProfile(reward.profile);
                     if (_hud != null) _hud.ShowToast("Trip reward: +" + reward.rewardXp + " XP, +NPR " + reward.rewardNpr, 4.5f);
-                    if (_tripId == tripId)
-                    {
-                        _tripId = null;
-                        _tripFrom = null;
-                    }
-                    BeginNextTrip();
+                    Action done = _legOnEnd;
+                    ClearLeg();
+                    done?.Invoke();
                     return;
                 }
 
-                // "Trip is too short" is normal right after arriving: try again after a short wait.
-                _tripRetryAt = Time.unscaledTime + 8f;
-                if (_hud != null && (message == null || message.IndexOf("too short", StringComparison.OrdinalIgnoreCase) < 0))
-                    _hud.ShowToast("Trip not saved: " + message, 4f);
+                // Arrived faster than the server allows. Save the trip after a short wait.
+                if (message != null && message.IndexOf("too short", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _retryComplete = true;
+                    _legRetryAt = Time.unscaledTime + 4f;
+                    return;
+                }
+
+                if (_hud != null) _hud.ShowToast("Trip not saved: " + message, 4f);
+                Action after = _legOnEnd;
+                ClearLeg();
+                after?.Invoke();
             });
+        }
+
+        private void UpdateLegRequests()
+        {
+            if (_backend == null || !_backend.IsSignedIn) return;
+            float now = Time.unscaledTime;
+
+            // Retry a trip start that failed (for example when the server was still starting).
+            if (string.IsNullOrEmpty(_legTripId) && !string.IsNullOrEmpty(_legFrom) && _legStartRetryAt > 0f && now >= _legStartRetryAt)
+            {
+                RequestTripStart();
+            }
+
+            // Retry a completion that was "too short".
+            if (_retryComplete && now >= _legRetryAt && !string.IsNullOrEmpty(_legTripId))
+            {
+                _retryComplete = false;
+                SendCompleteLeg(_legTripId, _legTo, _legVehicle);
+            }
+        }
+
+        private void ClearLeg()
+        {
+            _legFrom = null;
+            _legTo = null;
+            _legVehicle = null;
+            _legTripId = null;
+            _legEnded = false;
+            _legOnEnd = null;
+            _legRetryAt = 0f;
+            _legStartRetryAt = 0f;
+            _retryComplete = false;
         }
 
         private void OnDestroy()
         {
             TrekInteractablePoint.OnWorldInfoMessage -= HandleWorldInfoMessage;
             NepalNpcController.OnNpcDialogue -= HandleWorldInfoMessage;
+            if (_legOnEnd != null)
+            {
+                Action pending = _legOnEnd;
+                _legOnEnd = null;
+                pending();
+            }
+            if (_hud != null) _hud.OnAccountOverlayClosed -= HandleAccountOverlayClosed;
+            if (_journey != null) _journey.OnPhaseChanged -= HandleJourneyPhaseChanged;
             if (_backend != null)
             {
                 _backend.OnSignedIn -= HandleBackendSignedIn;

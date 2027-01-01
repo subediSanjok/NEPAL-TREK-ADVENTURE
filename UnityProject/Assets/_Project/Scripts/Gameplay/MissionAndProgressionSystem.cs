@@ -14,6 +14,8 @@ namespace NepalTrek.Gameplay
         public int RewardXp;
         public int RewardNpr;
         public bool IsCompleted;
+        /// <summary>Journey phase that unlocks this mission: 'vehicle', 'trek', 'arrival' or 'any'.</summary>
+        public string Phase = "any";
     }
 
     /// <summary>
@@ -30,7 +32,10 @@ namespace NepalTrek.Gameplay
         private Func<Vector3> _positionProvider;
         private Func<bool> _mountedProvider;
         private bool _signInHintShown;
+        private string _currentPhase = "start";
 
+        /// <summary>Current journey phase tag ('start', 'vehicle', 'trek', 'arrival').</summary>
+        public string CurrentPhase => _currentPhase;
         public int PlayerLevel { get; private set; } = 1;
         public int CurrentXp { get; private set; }
         public int CurrencyNpr { get; private set; } = 2500;
@@ -47,7 +52,8 @@ namespace NepalTrek.Gameplay
                 Title = "Climb to Ghandruk Overlook",
                 Description = "Follow the stone trekking trail north to the upper mountain village.",
                 RewardXp = 250,
-                RewardNpr = 1000
+                RewardNpr = 1000,
+                Phase = "trek"
             });
             _missions.Add(new TrekMission
             {
@@ -55,15 +61,17 @@ namespace NepalTrek.Gameplay
                 Title = "Himalayan Photographer",
                 Description = "Press [F] to capture a mountain vista photograph.",
                 RewardXp = 100,
-                RewardNpr = 400
+                RewardNpr = 400,
+                Phase = "trek"
             });
             _missions.Add(new TrekMission
             {
                 Id = "ride_moto",
                 Title = "Ride the Himalayas",
-                Description = "Mount the Himalayan adventure motorcycle at the trailhead.",
+                Description = "Mount your vehicle at the start of the road.",
                 RewardXp = 150,
-                RewardNpr = 600
+                RewardNpr = 600,
+                Phase = "vehicle"
             });
             _missions.Add(new TrekMission
             {
@@ -71,8 +79,23 @@ namespace NepalTrek.Gameplay
                 Title = "Alpine Camper",
                 Description = "Press [C] to pitch your Alpine Tent along the trail.",
                 RewardXp = 120,
-                RewardNpr = 500
+                RewardNpr = 500,
+                Phase = "trek"
             });
+        }
+
+        /// <summary>Opens the missions of the current journey phase. Other missions stay locked.</summary>
+        public void SetJourneyPhase(string phase)
+        {
+            _currentPhase = string.IsNullOrEmpty(phase) ? "any" : phase;
+        }
+
+        /// <summary>True when the mission is open in the current journey phase.</summary>
+        public bool IsMissionAllowed(TrekMission m)
+        {
+            if (m == null) return false;
+            if (string.IsNullOrEmpty(m.Phase) || m.Phase == "any") return true;
+            return m.Phase == _currentPhase;
         }
 
         /// <summary>
@@ -110,6 +133,7 @@ namespace NepalTrek.Gameplay
                     if (!string.IsNullOrWhiteSpace(cfg.title)) _missions[m].Title = cfg.title;
                     if (cfg.rewardXp > 0) _missions[m].RewardXp = cfg.rewardXp;
                     if (cfg.rewardNpr > 0) _missions[m].RewardNpr = cfg.rewardNpr;
+                    if (!string.IsNullOrWhiteSpace(cfg.phase)) _missions[m].Phase = cfg.phase;
                 }
             }
         }
@@ -125,6 +149,7 @@ namespace NepalTrek.Gameplay
         {
             TrekMission mission = Find(missionId);
             if (mission == null || mission.IsCompleted) return;
+            if (!IsMissionAllowed(mission)) return;
 
             float now = Time.unscaledTime;
             if (_claimRetryAt.TryGetValue(missionId, out float retryAt) && now < retryAt) return;
@@ -176,14 +201,21 @@ namespace NepalTrek.Gameplay
             });
         }
 
-        public string GetActiveObjectiveSummary()
+        /// <summary>First unfinished mission that is open in the current journey phase, or null.</summary>
+        public TrekMission GetActiveMission()
         {
             for (int i = 0; i < _missions.Count; i++)
             {
-                if (!_missions[i].IsCompleted)
-                    return $"Mission: {_missions[i].Title}";
+                if (!_missions[i].IsCompleted && IsMissionAllowed(_missions[i])) return _missions[i];
             }
-            return "All Stage Missions Completed!";
+            return null;
+        }
+
+        public string GetActiveObjectiveSummary()
+        {
+            TrekMission active = GetActiveMission();
+            if (active != null) return $"Mission: {active.Title}";
+            return "No mission in this phase.";
         }
 
         private TrekMission Find(string missionId)

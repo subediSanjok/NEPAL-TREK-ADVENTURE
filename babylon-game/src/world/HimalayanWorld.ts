@@ -16,6 +16,7 @@ import {
 } from '@babylonjs/core';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { distanceToRoad, heightAt, slopeAt } from './heightmap';
+import { buildKathmanduHeritage } from './KathmanduHeritage';
 import { ProceduralTextures } from './ProceduralTextures';
 
 function smoothstep(a: number, b: number, x: number): number {
@@ -41,6 +42,8 @@ export class HimalayanWorld {
     this.buildVillageAndMonastery();
     this.buildForestAndRocks();
     this.buildPrayerFlags();
+    // Kathmandu Valley heritage sites (pagodas and stupas) for free-roam exploration.
+    buildKathmanduHeritage(this.scene, this.shadowGenerator);
     for (let i = beforeCount; i < this.scene.meshes.length; i++) {
       const m = this.scene.meshes[i];
       if (m instanceof Mesh) this.valleyMeshes.add(m);

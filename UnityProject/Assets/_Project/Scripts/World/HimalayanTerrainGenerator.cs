@@ -20,8 +20,15 @@ namespace NepalTrek.World
         public Terrain GeneratedTerrain { get; private set; }
         public Vector3 SpawnPosition { get; private set; }
         public Vector3 UpperVillagePosition { get; private set; }
+        /// <summary>Road end (Nayapul Trailhead). Vehicles stop here; the foot trail goes on north.</summary>
+        public Vector3 TrailheadPosition { get; private set; }
         public float TerrainWidth => terrainWidth;
         public float TerrainLength => terrainLength;
+
+        // Vehicle road zone: Kathmandu (SpawnPosition, z~75) to the trailhead (z~205).
+        public const float RoadStartZ = 62f;
+        public const float RoadEndZ = 205f;
+        public const float RoadHalfWidth = 8f;
 
         public void Generate()
         {
@@ -62,6 +69,19 @@ namespace NepalTrek.World
             float upperZ = 430f;
             float upperX = GetTrailCenterX(upperZ);
             UpperVillagePosition = new Vector3(upperX, SampleGroundHeight(upperX, upperZ), upperZ);
+
+            float roadEndX = GetTrailCenterX(RoadEndZ);
+            TrailheadPosition = new Vector3(roadEndX, SampleGroundHeight(roadEndX, RoadEndZ), RoadEndZ);
+        }
+
+        /// <summary>
+        /// True when the point is on the vehicle road (Kathmandu to Nayapul Trailhead).
+        /// Vehicles cannot drive outside this zone.
+        /// </summary>
+        public bool IsOnRoad(float worldX, float worldZ)
+        {
+            if (worldZ < RoadStartZ - 6f || worldZ > RoadEndZ + 3f) return false;
+            return Mathf.Abs(worldX - GetTrailCenterX(worldZ)) <= RoadHalfWidth;
         }
 
         /// <summary>
@@ -145,6 +165,15 @@ namespace NepalTrek.World
                     );
                     h = Mathf.Lerp(h, trailBaseH, villageFlat * 0.85f);
 
+                    // Flatten the wider vehicle road corridor from Kathmandu to the trailhead.
+                    if (worldZ >= RoadStartZ - 12f && worldZ <= RoadEndZ + 8f)
+                    {
+                        float startFade = Mathf.Clamp01((worldZ - (RoadStartZ - 12f)) / 10f);
+                        float endFade = Mathf.Clamp01(((RoadEndZ + 8f) - worldZ) / 8f);
+                        float roadBlend = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RoadHalfWidth + 1f, RoadHalfWidth + 14f, dist));
+                        h = Mathf.Lerp(h, trailBaseH, roadBlend * Mathf.Clamp01(startFade * endFade));
+                    }
+
                     heights[zIdx, xIdx] = Mathf.Clamp01(h);
                 }
             }
@@ -212,7 +241,16 @@ namespace NepalTrek.World
                     float steepness = data.GetSteepness(nx, nz); // degrees 0..90
                     float dist = DistanceToTrail(worldX, worldZ);
 
-                    float trailW = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.8f, 6.2f, dist));
+                    float trailW;
+                    if (worldZ >= RoadStartZ - 12f && worldZ <= RoadEndZ + 6f)
+                    {
+                        // Stone vehicle road: wider than the foot trail.
+                        trailW = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RoadHalfWidth - 0.5f, RoadHalfWidth + 2.5f, dist));
+                    }
+                    else
+                    {
+                        trailW = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.8f, 6.2f, dist));
+                    }
                     float rockW = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(26f, 44f, steepness));
                     float snowW = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.56f, 0.74f, hNorm)) * (1f - rockW * 0.55f);
                     float grassW = Mathf.Max(0.05f, 1f - Mathf.Clamp01(rockW + snowW));

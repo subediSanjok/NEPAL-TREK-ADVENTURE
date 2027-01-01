@@ -8,12 +8,44 @@
   <body>
     <canvas id="renderCanvas" touch-action="none"></canvas>
 
+    <!-- City Mode loader (real streets from OpenStreetMap, like Hyperhoods) -->
+    <div id="city-loader" class="city-loader hidden">
+      <div class="city-loader-kicker">CITY MODE · BETA</div>
+      <div id="city-loader-title" class="city-loader-title">Building Kathmandu…</div>
+      <div class="city-loader-bar"><div id="city-loader-fill" class="city-loader-fill"></div></div>
+      <div id="city-loader-pct" class="city-loader-pct">0%</div>
+    </div>
+
+    <!-- Journey Start Overlay: pick a vehicle or trek only -->
+    <div id="journey-overlay" class="overlay journey-overlay hidden">
+      <div class="journey-panel">
+        <div class="journey-kicker">PHASE 1 OF 4 · START</div>
+        <h2 class="journey-title">START YOUR JOURNEY</h2>
+        <div id="journey-sub" class="journey-sub">TRAVEL FROM KATHMANDU (THAMEL) TO GHANDRUK VILLAGE</div>
+        <div class="journey-options">
+          <button id="btn-journey-bike" class="journey-btn journey-btn-accent">
+            <span class="journey-btn-title">BIKE — HIMALAYAN 450</span>
+            <span class="journey-btn-sub">Ride the road to Nayapul Trailhead, then trek to Ghandruk.</span>
+          </button>
+          <button id="btn-journey-bus" class="journey-btn">
+            <span class="journey-btn-title">BUS — NEPAL TOURIST BUS</span>
+            <span class="journey-btn-sub">Guruji drives you to Nayapul Trailhead, then trek to Ghandruk.</span>
+          </button>
+          <button id="btn-journey-trek" class="journey-btn">
+            <span class="journey-btn-title">TREK ONLY — ON FOOT</span>
+            <span class="journey-btn-sub">No vehicle. Walk the whole way to Ghandruk Village.</span>
+          </button>
+        </div>
+        <div class="journey-hint">The road ends at Nayapul Trailhead. Vehicles cannot go past it. After that you walk to Ghandruk Village.</div>
+      </div>
+    </div>
+
     <!-- Main Menu Overlay -->
     <div id="main-menu" class="overlay">
       <div class="lobby-top">
         <div class="lobby-brand">
           <span class="brand-mark"></span>
-          <span class="brand-small">NEPAL</span>
+          <span class="brand-small">नेपाल</span>
         </div>
         <div class="lobby-status">
           <span class="status-dot"></span>
@@ -23,10 +55,16 @@
 
       <div class="menu-side">
         <h1 id="menu-title">NEPAL TREK<br /><span>ADVENTURE</span></h1>
-        <p class="tagline" id="menu-tagline">Explore Nepal. Ride the Himalayas. Trek Together.</p>
+        <p class="tagline" id="menu-tagline">Explore the vibrant magic of Nepal. Ride, trek and discover.</p>
+        <p class="tagline-nepali">गाउँ · हिमाल · संस्कृति — Experience Nepal</p>
 
         <div class="menu-actions">
-          <button id="btn-play" class="btn-primary"><span id="btn-play-label">PLAY — ENTER HIMALAYAN VALLEY</span></button>
+          <button id="btn-city-mode" class="btn-city-hero">
+            <span class="btn-city-title">▶ PLAY IN REAL KATHMANDU</span>
+            <span class="btn-city-sub">CITY MODE · REAL STREETS · THAPATHALI (27.70170, 85.32056) · BETA</span>
+          </button>
+          <button id="btn-play" class="btn-primary"><span id="btn-play-label">PLAY — START YOUR JOURNEY</span></button>
+          <button id="btn-explore-valley" class="btn-secondary">EXPLORE KATHMANDU VALLEY <kbd>FREE ROAM</kbd></button>
           <button id="btn-open-map-menu" class="btn-secondary">NEPAL MAP &amp; FULL ITINERARY <kbd>M</kbd></button>
           <button id="btn-account-toggle" class="btn-secondary">CLOUD SAVE &amp; ACCOUNT</button>
           <button id="btn-controls" class="btn-secondary">CONTROLS &amp; EXPLORATION GUIDE</button>
@@ -90,7 +128,7 @@
         </div>
         <div class="compass-line" id="hud-compass">N · 000°</div>
         <div class="hud-objective">
-          <div class="mission-kicker">CURRENT ADVENTURE</div>
+          <div class="mission-kicker" id="hud-mission-kicker">CURRENT ADVENTURE</div>
           <div class="mission-title" id="hud-mission-title">Ride the Himalayan 450</div>
           <div class="mission-dist" id="hud-mission-dist">Distance: 12 m</div>
         </div>
@@ -108,6 +146,7 @@
         <div class="hud-mini-actions">
           <span id="hud-fps">-- FPS</span>
           <button id="btn-fpp-tpp" class="btn-mini">TPP <kbd>V</kbd></button>
+          <button id="btn-explorer-journal" class="btn-mini">EXPLORE <span id="explorer-count">0/5</span></button>
           <button id="btn-map-hud" class="btn-mini">MAP <kbd>M</kbd></button>
           <button id="btn-cam" class="btn-mini">CAM <kbd>C</kbd></button>
           <button id="btn-menu" class="btn-mini">MENU</button>
@@ -117,6 +156,20 @@
       <!-- Center: Contextual Interact Prompt & Mission Toast -->
       <div id="hud-toast" class="hud-toast hidden"></div>
       <div id="hud-prompt" class="hud-prompt hidden"><kbd>E</kbd><span id="hud-prompt-text">Ride Himalayan 450 Motorcycle</span></div>
+
+      <!-- Center: Heritage site discovery card (free roam in Kathmandu Valley) -->
+      <div id="discovery-card" class="discovery-card hidden">
+        <div class="discovery-kicker">HERITAGE DISCOVERED</div>
+        <div id="discovery-name" class="discovery-name"></div>
+        <div id="discovery-nepali" class="discovery-nepali"></div>
+        <div id="discovery-info" class="discovery-info"></div>
+      </div>
+
+      <!-- Center: Phase Card (shown when a new journey phase starts) -->
+      <div id="phase-card" class="phase-card hidden">
+        <div id="phase-card-title" class="phase-card-title"></div>
+        <div id="phase-card-sub" class="phase-card-sub"></div>
+      </div>
 
       <!-- Bottom-Left: Live Real-Road GPS Map (shown when a trip starts) -->
       <div id="live-gps-panel" class="live-gps-panel hidden">
@@ -175,6 +228,22 @@
       <!-- Bottom-Center: key hints -->
       <div id="foot-hint" class="hud-hint">
         <kbd>Drag</kbd> Look · <kbd>C</kbd> Camera (<span id="cam-mode-lbl">Follow</span>) · <kbd>E</kbd> Ride · <kbd>Shift</kbd> Sprint · <kbd>Space</kbd> Jump
+      </div>
+    </div>
+
+    <!-- Kathmandu Valley Explorer Journal (heritage sites discovered in free roam) -->
+    <div id="explorer-overlay" class="explorer-overlay hidden">
+      <div class="explorer-panel">
+        <div class="explorer-head">
+          <div>
+            <div class="explorer-kicker">काठमाडौँ भ्याली · EXPERIENCE NEPAL</div>
+            <h2 class="explorer-title">KATHMANDU VALLEY EXPLORER</h2>
+            <div id="explorer-progress" class="explorer-progress">0 of 5 heritage sites discovered</div>
+          </div>
+          <button id="btn-explorer-close" class="btn-mini">CLOSE</button>
+        </div>
+        <div id="explorer-list" class="explorer-list"></div>
+        <div class="explorer-hint">Walk to a golden lantern in the valley to discover a heritage site. Discovered sites are saved in this browser.</div>
       </div>
     </div>
 

@@ -167,6 +167,47 @@ describe('dynamic game config', () => {
     expect(mission.body.rewardXp).toBe(77);
     expect(mission.body.rewardNpr).toBe(88);
   });
+
+  it('stops a vehicle at the trailhead for the unity client and allows the trek leg', async () => {
+    const started = await post('/api/v1/auth/signup', { email: 'road@example.com', password: 'secret1' });
+    expect(started.status).toBe(201);
+    const token = started.body.token as string;
+
+    const trip = await post('/api/v1/trips/start', { fromPlace: 'Kathmandu (Thamel)' }, token);
+    expect(trip.status).toBe(201);
+    const tripId = trip.body.trip.id as string;
+
+    // A vehicle cannot ride into Ghandruk (trek-only place) in the unity journey.
+    const byBike = await post(
+      `/api/v1/trips/${tripId}/complete`,
+      { toPlace: 'Ghandruk Village', vehicle: 'bike', client: 'unity' },
+      token,
+    );
+    expect(byBike.status).toBe(400);
+    expect(byBike.body.error.code).toBe('vehicle_not_allowed');
+
+    // The web client keeps the old rule: no vehicle limit, only the time check.
+    const web = await post(`/api/v1/trips/${tripId}/complete`, { toPlace: 'Ghandruk Village', vehicle: 'bike' }, token);
+    expect(web.status).toBe(400);
+    expect(web.body.error.code).toBe('trip_too_short');
+
+    // A car to the trailhead and a trek leg to Ghandruk both pass the vehicle rule.
+    const carToRoadEnd = await post(
+      `/api/v1/trips/${tripId}/complete`,
+      { toPlace: 'Nayapul Trailhead', vehicle: 'car', client: 'unity' },
+      token,
+    );
+    expect(carToRoadEnd.status).toBe(400);
+    expect(carToRoadEnd.body.error.code).toBe('trip_too_short');
+
+    const trekToGhandruk = await post(
+      `/api/v1/trips/${tripId}/complete`,
+      { toPlace: 'Ghandruk Village', vehicle: 'trek', client: 'unity' },
+      token,
+    );
+    expect(trekToGhandruk.status).toBe(400);
+    expect(trekToGhandruk.body.error.code).toBe('trip_too_short');
+  });
 });
 
 describe('postgres-style auth routes', () => {

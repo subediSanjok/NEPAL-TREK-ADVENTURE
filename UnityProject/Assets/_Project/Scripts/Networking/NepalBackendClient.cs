@@ -101,6 +101,8 @@ namespace NepalTrek.Networking
         public float radius;
         public bool requiresMounted;
         public string client;
+        /// <summary>Journey phase that unlocks this mission: 'vehicle', 'trek', 'arrival' or 'any'.</summary>
+        public string phase;
     }
 
     [Serializable]
@@ -202,7 +204,8 @@ namespace NepalTrek.Networking
 
         public void CompleteTrip(string tripId, string toPlace, string vehicle, Action<bool, string, BackendRewardResponse> onComplete)
         {
-            string body = "{\"toPlace\":" + JsonString(toPlace) + ",\"vehicle\":" + JsonString(vehicle) + "}";
+            // client=unity: the server checks the road end (vehicles stop at Nayapul Trailhead).
+            string body = "{\"toPlace\":" + JsonString(toPlace) + ",\"vehicle\":" + JsonString(vehicle) + ",\"client\":\"unity\"}";
             StartCoroutine(CompleteTripRoutine(tripId, body, onComplete));
         }
 

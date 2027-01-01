@@ -2,6 +2,7 @@ using System;
 using NepalTrek.Character;
 using NepalTrek.Input;
 using NepalTrek.Trekking;
+using NepalTrek.World;
 using UnityEngine;
 
 namespace NepalTrek.Vehicles
@@ -11,7 +12,7 @@ namespace NepalTrek.Vehicles
     /// throttle/braking, fuel consumption, parking kickstand, and enter/exit mounting.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
-    public class MotorcycleController : MonoBehaviour, IInteractable
+    public class MotorcycleController : MonoBehaviour, IInteractable, IRideableVehicle
     {
         [Header("Engine & Handling")]
         [SerializeField] private float maxSpeedKmh = 78f;
@@ -36,20 +37,30 @@ namespace NepalTrek.Vehicles
         private float _wheelSpin;
         private bool _isMounted;
         private bool _isGrounded;
+        private HimalayanTerrainGenerator _terrain;
+        private bool _journeyLocked;
+        private float _nextLimitMessageAt;
 
         public float FuelLiters { get; private set; }
         public float MaxFuelLiters => maxFuelLiters;
         public float SpeedKmh => _rb != null ? _rb.linearVelocity.magnitude * 3.6f : 0f;
         public bool IsMounted => _isMounted;
 
+        // IRideableVehicle
+        public string VehicleId => "bike";
+        public string DisplayName => "HIMALAYAN 450";
+        public Transform Transform => transform;
+        public bool JourneyLocked => _journeyLocked;
+
         public string InteractionPrompt => _isMounted ? "Dismount Motorcycle" : $"Ride Himalayan Motorcycle (Fuel: {FuelLiters:0.0}L)";
 
         public event Action<bool, MotorcycleController> OnMountStateChanged;
         public event Action<string> OnBikeMessage;
 
-        public void Initialize(TrekInputReader input, Color tankColor)
+        public void Initialize(TrekInputReader input, Color tankColor, HimalayanTerrainGenerator terrain = null)
         {
             _input = input;
+            _terrain = terrain;
             FuelLiters = maxFuelLiters;
 
             _rb = GetComponent<Rigidbody>();
@@ -75,8 +86,27 @@ namespace NepalTrek.Vehicles
             _audio.Initialize();
         }
 
+        /// <summary>Locks the bike during the trek phase. The bike stays parked at the trailhead.</summary>
+        public void SetJourneyLocked(bool locked)
+        {
+            _journeyLocked = locked;
+        }
+
+        /// <summary>Stops the bike when it is moved to a new start position.</summary>
+        public void ResetPhysics()
+        {
+            if (_rb == null) return;
+            _rb.linearVelocity = Vector3.zero;
+            _rb.angularVelocity = Vector3.zero;
+        }
+
         public void Interact(TrekVitalsSystem vitals, BackpackInventory inventory)
         {
+            if (_journeyLocked)
+            {
+                OnBikeMessage?.Invoke("The motorcycle stays parked here. Continue on foot.");
+                return;
+            }
             if (_isMounted)
             {
                 Dismount();
@@ -90,7 +120,7 @@ namespace NepalTrek.Vehicles
 
         public void Mount(TrekkerController trekker)
         {
-            if (_isMounted || trekker == null) return;
+            if (_journeyLocked || _isMounted || trekker == null) return;
             _rider = trekker;
             _isMounted = true;
 
@@ -187,6 +217,26 @@ namespace NepalTrek.Vehicles
             float steer = _input.MoveInput.x;
             float currentSpeedKmh = SpeedKmh;
 
+            // Road limit: the bike can only ride on the road from Kathmandu to Nayapul Trailhead.
+            if (_terrain != null)
+            {
+                bool posOnRoad = _terrain.IsOnRoad(transform.position.x, transform.position.z);
+                bool aheadOnRoad = _terrain.IsOnRoad(transform.position.x + transform.forward.x * 2.2f, transform.position.z + transform.forward.z * 2.2f);
+                bool behindOnRoad = _terrain.IsOnRoad(transform.position.x - transform.forward.x * 2.2f, transform.position.z - transform.forward.z * 2.2f);
+
+                if (throttle > 0.05f && !(posOnRoad && aheadOnRoad))
+                {
+                    throttle = 0f;
+                    _rb.linearVelocity = new Vector3(_rb.linearVelocity.x * 0.85f, _rb.linearVelocity.y, _rb.linearVelocity.z * 0.85f);
+                    NotifyRoadLimit();
+                }
+                else if (throttle < -0.05f && !(posOnRoad && behindOnRoad))
+                {
+                    throttle = 0f;
+                    NotifyRoadLimit();
+                }
+            }
+
             if (throttle > 0.05f && FuelLiters > 0f && currentSpeedKmh < maxSpeedKmh)
             {
                 _rb.AddForce(transform.forward * (throttle * accelerationForce), ForceMode.Acceleration);
@@ -214,6 +264,13 @@ namespace NepalTrek.Vehicles
             float steerAuthority = Mathf.Clamp01(currentSpeedKmh / 10f);
             float yawStep = steer * steerSpeed * steerAuthority * Time.fixedDeltaTime;
             _rb.MoveRotation(_rb.rotation * Quaternion.Euler(0f, yawStep, 0f));
+        }
+
+        private void NotifyRoadLimit()
+        {
+            if (Time.unscaledTime < _nextLimitMessageAt) return;
+            _nextLimitMessageAt = Time.unscaledTime + 5f;
+            OnBikeMessage?.Invoke("The road ends at Nayapul Trailhead. Park the motorcycle and continue on foot.");
         }
 
         private void ApplySuspension(Vector3 origin, out bool grounded)

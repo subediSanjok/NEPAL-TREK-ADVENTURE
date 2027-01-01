@@ -24,6 +24,9 @@ dynamic UI theme and game content (places, missions, rewards) from PostgreSQL.
    It creates the tables and adds the default places, missions, rewards and UI theme.
    Then run `backend/sql/003_unity_client_missions.sql`. It adds the `client` column
    to `missions` and the four missions used by the Unity project (`client = 'unity'`).
+   Then run `backend/sql/004_journey_phases.sql`. It adds the road end
+   (`Nayapul Trailhead`), the `trek_only` place flag, the `phase` column on `missions`,
+   the `car` vehicle and the vehicle list entry.
 3. Copy `backend/.env.example` to `backend/.env`. Set:
    - `DATABASE_URL` — same host, port, database, user and password as pgAdmin, for example
      `postgresql://postgres:YOUR_PASSWORD@localhost:5432/nepal_trek`
@@ -43,8 +46,8 @@ dynamic UI theme and game content (places, missions, rewards) from PostgreSQL.
 
 | Table | What it controls |
 |---|---|
-| `places` | Place names, lat/lon, elevation. Trips must use names from this table. Set `enabled = false` to hide a place. |
-| `missions` | Mission id, title, XP/NPR reward, target `x`/`z`, radius, `requires_mounted`, `enabled`, `sort_order`, `client` (`web` or `unity`). `GET /api/v1/game-config` returns only the missions of the asked client (default `web`). |
+| `places` | Place names, lat/lon, elevation. Trips must use names from this table. Set `enabled = false` to hide a place. `trek_only = true` means the road does not reach the place: in the Unity journey a vehicle cannot end a trip there. |
+| `missions` | Mission id, title, XP/NPR reward, target `x`/`z`, radius, `requires_mounted`, `enabled`, `sort_order`, `client` (`web` or `unity`), `phase` (`vehicle`, `trek`, `arrival` or `any`). `GET /api/v1/game-config` returns only the missions of the asked client (default `web`). |
 | `game_config` key `trip` | `{ "rewardXp": 350, "rewardNpr": 1500, "maxTripsPerHour": 12 }` |
 | `game_config` key `ui` | Theme colours and text: `accent`, `accentText`, `panel`, `panelBorder`, `text`, `textMuted`, `danger`, `success`, `fontFamily`, `title`, `tagline`, `playLabel`. Each colour becomes a CSS variable in the game. |
 | `game_config` key `vehicles` | Vehicle list `[{ "id": "bike", "label": "...", "maxSpeedKmh": 85 }]` |
@@ -70,6 +73,7 @@ The reward value always comes from the server. The client cannot send amounts.
 | Trip time check | a trip must last at least 20–120 seconds (from distance) before the server pays |
 | Trip rate limit | `game_config.trip.maxTripsPerHour` (default 12 per hour) |
 | Mission location check | server compares reported `{x, z}` with the mission target and radius, or `mounted` for bike missions |
+| Road end (Unity journey) | with `client: "unity"`, a vehicle (`bike`, `car`, `bus`) cannot complete a trip to a `trek_only` place; answer `400 vehicle_not_allowed` |
 
 **Known limit:** the client reports positions and "arrived" events. The server checks
 places, time, vehicle, duplicates, rate limits and reward values. It does not run the
@@ -87,11 +91,13 @@ places, time, vehicle, duplicates, rate limits and reward values. It does not ru
 | POST | `/api/v1/auth/logout` | yes | `{}` | `{ ok: true }` |
 | GET | `/api/v1/me` | yes | — | `{ profile: { level, xp, npr_balance, last_location } }` |
 | POST | `/api/v1/trips/start` | yes | `{ fromPlace }` | `{ trip: { id, fromPlace, startedAt } }` |
-| POST | `/api/v1/trips/:tripId/complete` | yes | `{ toPlace, vehicle }` | `{ profile, rewardXp, rewardNpr }` |
+| POST | `/api/v1/trips/:tripId/complete` | yes | `{ toPlace, vehicle, client? }` | `{ profile, rewardXp, rewardNpr }` |
 | POST | `/api/v1/missions/claim` | yes | `{ missionId, evidence: { x, z, mounted } }` | `{ profile, rewardXp, rewardNpr }` |
 
 Errors use `{ error: { code, message } }` with status 400, 401, 404, 409, 429 or 500.
-`vehicle` is `bike`, `bus` or `trek`. Auth routes exist only in PostgreSQL mode.
+`vehicle` is `bike`, `bus`, `car` or `trek`. `client` is `web` (default) or `unity`.
+Unity journey legs: Kathmandu (Thamel) → Nayapul Trailhead by `bike`/`car`, then
+Nayapul Trailhead → Ghandruk Village by `trek`. Auth routes exist only in PostgreSQL mode.
 
 ## Tests
 

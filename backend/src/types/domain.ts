@@ -1,4 +1,4 @@
-export type Vehicle = 'bike' | 'bus' | 'trek';
+export type Vehicle = 'bike' | 'bus' | 'trek' | 'car';
 
 export interface Profile {
   level: number;
@@ -55,6 +55,8 @@ export interface PlaceDef {
   lat: number;
   lon: number;
   elevationMeters: number;
+  /** True when the road does not reach this place: vehicles must park and the last leg is on foot. */
+  trekOnly?: boolean;
 }
 
 export interface MissionDef {
@@ -67,6 +69,8 @@ export interface MissionDef {
   requiresMounted: boolean;
   /** Which game shows this mission: 'web' (default) or 'unity'. */
   client?: string;
+  /** Journey phase that unlocks this mission: 'vehicle', 'trek', 'arrival' or 'any'. */
+  phase?: string;
 }
 
 export interface TripConfig {

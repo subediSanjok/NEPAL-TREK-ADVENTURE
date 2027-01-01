@@ -11,21 +11,22 @@ export const PLACES: Record<string, PlaceDef> = {
   // Kathmandu -> Pokhara -> Annapurna route
   'Kathmandu (Thamel)': { name: 'Kathmandu (Thamel)', lat: 27.7172, lon: 85.3240, elevationMeters: 1400 },
   'Pokhara (Phewa Lakeside)': { name: 'Pokhara (Phewa Lakeside)', lat: 28.2096, lon: 83.9856, elevationMeters: 822 },
-  'Nayapul → Tikhedhunga': { name: 'Nayapul → Tikhedhunga', lat: 28.3489, lon: 83.7438, elevationMeters: 1540 },
-  'Ghorepani Village': { name: 'Ghorepani Village', lat: 28.4025, lon: 83.6994, elevationMeters: 2874 },
-  'Poon Hill Sunrise': { name: 'Poon Hill Sunrise', lat: 28.4002, lon: 83.6894, elevationMeters: 3210 },
-  'Ghandruk Gurung Village': { name: 'Ghandruk Gurung Village', lat: 28.3767, lon: 83.8092, elevationMeters: 1940 },
+  'Nayapul Trailhead': { name: 'Nayapul Trailhead', lat: 28.3489, lon: 83.7438, elevationMeters: 1540 },
+  'Nayapul → Tikhedhunga': { name: 'Nayapul → Tikhedhunga', lat: 28.3489, lon: 83.7438, elevationMeters: 1540, trekOnly: true },
+  'Ghorepani Village': { name: 'Ghorepani Village', lat: 28.4025, lon: 83.6994, elevationMeters: 2874, trekOnly: true },
+  'Poon Hill Sunrise': { name: 'Poon Hill Sunrise', lat: 28.4002, lon: 83.6894, elevationMeters: 3210, trekOnly: true },
+  'Ghandruk Gurung Village': { name: 'Ghandruk Gurung Village', lat: 28.3767, lon: 83.8092, elevationMeters: 1940, trekOnly: true },
   'Pokhara Lakeside': { name: 'Pokhara Lakeside', lat: 28.2096, lon: 83.9856, elevationMeters: 822 },
 
   // Kathmandu -> Khumbu -> Everest route
   Kathmandu: { name: 'Kathmandu', lat: 27.7172, lon: 85.3240, elevationMeters: 1400 },
-  'Lukla → Phakding': { name: 'Lukla → Phakding', lat: 27.6869, lon: 86.7314, elevationMeters: 2860 },
-  'Namche Bazaar': { name: 'Namche Bazaar', lat: 27.8069, lon: 86.7140, elevationMeters: 3440 },
-  'Namche Acclimatization Day': { name: 'Namche Acclimatization Day', lat: 27.8165, lon: 86.7210, elevationMeters: 3880 },
-  'Tengboche Monastery': { name: 'Tengboche Monastery', lat: 27.8364, lon: 86.7639, elevationMeters: 3867 },
-  'Dingboche Valley': { name: 'Dingboche Valley', lat: 27.8925, lon: 86.8315, elevationMeters: 4410 },
-  'Lobuche High Camp': { name: 'Lobuche High Camp', lat: 27.9483, lon: 86.8103, elevationMeters: 4940 },
-  'Everest Base Camp': { name: 'Everest Base Camp', lat: 28.0026, lon: 86.8528, elevationMeters: 5364 },
+  'Lukla → Phakding': { name: 'Lukla → Phakding', lat: 27.6869, lon: 86.7314, elevationMeters: 2860, trekOnly: true },
+  'Namche Bazaar': { name: 'Namche Bazaar', lat: 27.8069, lon: 86.7140, elevationMeters: 3440, trekOnly: true },
+  'Namche Acclimatization Day': { name: 'Namche Acclimatization Day', lat: 27.8165, lon: 86.7210, elevationMeters: 3880, trekOnly: true },
+  'Tengboche Monastery': { name: 'Tengboche Monastery', lat: 27.8364, lon: 86.7639, elevationMeters: 3867, trekOnly: true },
+  'Dingboche Valley': { name: 'Dingboche Valley', lat: 27.8925, lon: 86.8315, elevationMeters: 4410, trekOnly: true },
+  'Lobuche High Camp': { name: 'Lobuche High Camp', lat: 27.9483, lon: 86.8103, elevationMeters: 4940, trekOnly: true },
+  'Everest Base Camp': { name: 'Everest Base Camp', lat: 28.0026, lon: 86.8528, elevationMeters: 5364, trekOnly: true },
 
   // Pokhara -> Jomsom -> Upper Mustang route
   'Tatopani Hot Springs': { name: 'Tatopani Hot Springs', lat: 28.4981, lon: 83.6525, elevationMeters: 1190 },
@@ -40,7 +41,7 @@ export const PLACES: Record<string, PlaceDef> = {
   'Nagarkot Sunrise Viewpoint': { name: 'Nagarkot Sunrise Viewpoint', lat: 27.7174, lon: 85.5200, elevationMeters: 2175 },
 
   // In-trip destination picker names (GameApp DEST_PRESETS)
-  'Ghandruk Village': { name: 'Ghandruk Village', lat: 28.3767, lon: 83.8092, elevationMeters: 1940 },
+  'Ghandruk Village': { name: 'Ghandruk Village', lat: 28.3767, lon: 83.8092, elevationMeters: 1940, trekOnly: true },
   'Jomsom Mustang': { name: 'Jomsom Mustang', lat: 28.7806, lon: 83.7231, elevationMeters: 2743 },
 };
 

@@ -59,8 +59,11 @@ namespace NepalTrek.UI.Screens
         private DynamicWeatherSystem _weather;
         private VoiceChatManager _voice;
         private RegionalInstanceManager _network;
-        private MotorcycleController _activeBike;
+        private IRideableVehicle _activeVehicle;
         private NepalBackendClient _backend;
+        private JourneyPhaseSystem _journey;
+        private Func<Vector3> _nextTargetProvider;
+        private Func<string> _nextTargetLabelProvider;
 
         private RectTransform _root;
         private Texture2D _miniMapTexture;
@@ -79,8 +82,20 @@ namespace NepalTrek.UI.Screens
         private Text _promptText;
         private Text _promptKeyText;
         private GameObject _promptRoot;
+        private RectTransform _objectiveArrow;
         private Text _toastText;
         private float _toastTimer;
+
+        private GameObject _phaseCard;
+        private Text _phaseCardTitle;
+        private Text _phaseCardSubtitle;
+        private float _phaseCardTimer;
+
+        private GameObject _journeyOverlay;
+        private Text _journeySubtitle;
+        private Action<string> _journeyChoose;
+        private string _journeySubtitleText = string.Empty;
+        private bool _journeySelectOpen;
 
         private GameObject _vehiclePanel;
         private Text _vehicleSpeedText;
@@ -110,8 +125,11 @@ namespace NepalTrek.UI.Screens
         private bool _accountFromPause;
 
         public bool IsPaused => _isPaused;
-        public bool IsAnyMenuOpen => _isPaused || _isInventoryOpen || _accountOpen;
+        public bool IsAnyMenuOpen => _isPaused || _isInventoryOpen || _accountOpen || _journeySelectOpen;
         public bool IsAccountOpen => _accountOpen;
+
+        /// <summary>Fires after the account overlay closes (sign in done or PLAY OFFLINE).</summary>
+        public event Action OnAccountOverlayClosed;
 
         public void Initialize(
             TrekkerController trekker,
@@ -187,10 +205,58 @@ namespace NepalTrek.UI.Screens
             RebuildHud();
         }
 
-        public void SetActiveMotorcycle(MotorcycleController bike)
+        public void SetActiveVehicle(IRideableVehicle vehicle)
         {
-            _activeBike = bike;
-            if (_vehiclePanel != null) _vehiclePanel.SetActive(bike != null);
+            _activeVehicle = vehicle;
+            if (_vehiclePanel != null) _vehiclePanel.SetActive(vehicle != null);
+        }
+
+        /// <summary>Gives the HUD the journey phases, the next target point and its label.</summary>
+        public void SetJourney(JourneyPhaseSystem journey, Func<Vector3> nextTargetProvider, Func<string> nextTargetLabelProvider)
+        {
+            _journey = journey;
+            _nextTargetProvider = nextTargetProvider;
+            _nextTargetLabelProvider = nextTargetLabelProvider;
+        }
+
+        /// <summary>Opens the journey start overlay (pick a bike, a car, or trek only).</summary>
+        public void ShowJourneySelect(Action<string> onChoose, string subtitle)
+        {
+            _journeyChoose = onChoose;
+            _journeySubtitleText = subtitle ?? string.Empty;
+            _journeySelectOpen = true;
+            if (_journeySubtitle != null) _journeySubtitle.text = _journeySubtitleText;
+            if (_journeyOverlay != null)
+            {
+                _journeyOverlay.transform.SetAsLastSibling();
+                _journeyOverlay.SetActive(true);
+            }
+            SyncCursorAndMovement();
+        }
+
+        public void CloseJourneySelect()
+        {
+            _journeySelectOpen = false;
+            if (_journeyOverlay != null) _journeyOverlay.SetActive(false);
+            SyncCursorAndMovement();
+        }
+
+        /// <summary>Shows a short card in the centre when a new phase starts.</summary>
+        public void ShowPhaseCard(string title, string subtitle, float seconds = 4.5f)
+        {
+            if (_phaseCard == null) return;
+            if (_phaseCardTitle != null) _phaseCardTitle.text = title ?? string.Empty;
+            if (_phaseCardSubtitle != null) _phaseCardSubtitle.text = subtitle ?? string.Empty;
+            _phaseCard.SetActive(true);
+            _phaseCardTimer = seconds;
+        }
+
+        private void ChooseJourney(string vehicleId)
+        {
+            Action<string> cb = _journeyChoose;
+            _journeyChoose = null;
+            CloseJourneySelect();
+            cb?.Invoke(vehicleId);
         }
 
         public void ShowToast(string message, float duration = 3.5f)
@@ -254,6 +320,7 @@ namespace NepalTrek.UI.Screens
             _accountFromPause = false;
             if (_accountOverlay != null) _accountOverlay.SetActive(false);
             SyncCursorAndMovement();
+            OnAccountOverlayClosed?.Invoke();
         }
 
         private void RefreshAccountState()
@@ -372,7 +439,33 @@ namespace NepalTrek.UI.Screens
             float yaw = _cameraTransform != null ? (_cameraTransform.eulerAngles.y % 360f + 360f) % 360f : 0f;
             _compassText.text = GetCardinal(yaw) + "  " + Mathf.RoundToInt(yaw).ToString("000") + "°";
 
-            if (_missions != null)
+            if (_journey != null)
+            {
+                // Phase objective, distance to the next target and a direction arrow.
+                _objectiveTitle.text = JourneyPhaseSystem.PhaseTitle(_journey.Phase);
+                Vector3 target = _nextTargetProvider != null ? _nextTargetProvider() : _trekker.transform.position;
+                string targetLabel = _nextTargetLabelProvider != null ? _nextTargetLabelProvider() : string.Empty;
+                Vector3 toTarget = target - _trekker.transform.position;
+                toTarget.y = 0f;
+                float dist = toTarget.magnitude;
+                float alt = _terrain.GetAltitudeMeters(_trekker.transform.position.y);
+                string line = string.IsNullOrEmpty(targetLabel) ? string.Empty : "NEXT " + targetLabel + "  ·  ";
+                line += Mathf.RoundToInt(dist) + " m  ·  ALT " + Mathf.RoundToInt(alt).ToString("N0") + " m";
+                TrekMission activeMission = _missions != null ? _missions.GetActiveMission() : null;
+                if (activeMission != null) line = activeMission.Title.ToUpperInvariant() + "  ·  " + line;
+                _objectiveDist.text = line;
+                if (_objectiveArrow != null)
+                {
+                    bool showArrow = dist > 1f;
+                    if (_objectiveArrow.gameObject.activeSelf != showArrow) _objectiveArrow.gameObject.SetActive(showArrow);
+                    if (showArrow)
+                    {
+                        float bearing = Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg;
+                        _objectiveArrow.localRotation = Quaternion.Euler(0f, 0f, -(bearing - yaw));
+                    }
+                }
+            }
+            else if (_missions != null)
             {
                 _objectiveTitle.text = _missions.GetActiveObjectiveSummary().Replace("Mission: ", string.Empty).ToUpperInvariant();
                 float dist = Vector3.Distance(_trekker.transform.position, _terrain.UpperVillagePosition);
@@ -404,19 +497,25 @@ namespace NepalTrek.UI.Screens
             }
 
             // Vehicle card
-            if (_activeBike != null && _vehicleSpeedText != null)
+            if (_activeVehicle != null && _vehicleSpeedText != null)
             {
-                float spd = _activeBike.SpeedKmh;
+                float spd = _activeVehicle.SpeedKmh;
                 string gear = spd < 2f ? "N" : Mathf.Clamp(Mathf.CeilToInt(spd / 16f), 1, 5).ToString();
                 _vehicleSpeedText.text = Mathf.RoundToInt(spd).ToString();
-                _vehicleGearText.text = "HIMALAYAN 450  ·  GEAR " + gear;
-                _vehicleFuelBar.fillAmount = Mathf.Clamp01(_activeBike.FuelLiters / Mathf.Max(1f, _activeBike.MaxFuelLiters));
+                _vehicleGearText.text = _activeVehicle.DisplayName + "  ·  GEAR " + gear;
+                _vehicleFuelBar.fillAmount = Mathf.Clamp01(_activeVehicle.FuelLiters / Mathf.Max(1f, _activeVehicle.MaxFuelLiters));
             }
 
             if (_toastTimer > 0f)
             {
                 _toastTimer -= Time.deltaTime;
                 if (_toastTimer <= 0f && _toastText != null) _toastText.gameObject.SetActive(false);
+            }
+
+            if (_phaseCardTimer > 0f)
+            {
+                _phaseCardTimer -= Time.deltaTime;
+                if (_phaseCardTimer <= 0f && _phaseCard != null) _phaseCard.SetActive(false);
             }
         }
 
@@ -463,6 +562,9 @@ namespace NepalTrek.UI.Screens
         {
             bool accountWasOpen = _accountOpen;
             bool accountFromPause = _accountFromPause;
+            bool journeyWasOpen = _journeySelectOpen;
+            Action<string> journeyChoose = _journeyChoose;
+            string journeySubtitle = _journeySubtitleText;
 
             if (_root != null) Destroy(_root.gameObject);
             _root = null;
@@ -470,11 +572,13 @@ namespace NepalTrek.UI.Screens
             _isInventoryOpen = false;
             _accountOpen = false;
             _accountFromPause = false;
+            _journeySelectOpen = false;
 
             BuildHud();
 
-            if (_activeBike != null && _vehiclePanel != null) _vehiclePanel.SetActive(true);
+            if (_activeVehicle != null && _vehiclePanel != null) _vehiclePanel.SetActive(true);
             if (accountWasOpen) OpenAccount(accountFromPause);
+            if (journeyWasOpen && journeyChoose != null) ShowJourneySelect(journeyChoose, journeySubtitle);
         }
 
         private RectTransform BuildRoot()
@@ -541,6 +645,16 @@ namespace NepalTrek.UI.Screens
             Place(_objectiveTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(496f, 26f));
             _objectiveDist = Label("ObjDist", objective, "0 m", 14, FontStyle.Bold, _accent, TextAnchor.MiddleCenter);
             Place(_objectiveDist.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(496f, 22f));
+
+            // Direction arrow to the next journey target (points up when the target is ahead).
+            var arrowGo = new GameObject("ObjectiveArrow");
+            arrowGo.transform.SetParent(objective, false);
+            var arrowImg = arrowGo.AddComponent<Image>();
+            arrowImg.sprite = GetArrowSprite();
+            arrowImg.color = _accent;
+            arrowImg.raycastTarget = false;
+            _objectiveArrow = arrowImg.rectTransform;
+            Place(_objectiveArrow, new Vector2(0f, 0.5f), new Vector2(-40f, 0f), new Vector2(26f, 26f));
 
             // TOP-RIGHT: square mini-map + corner marks
             RectTransform miniFrame = Panel("MiniMapFrame", root, _panelStrong);
@@ -610,9 +724,50 @@ namespace NepalTrek.UI.Screens
             Stretch(_toastText.rectTransform);
             toast.gameObject.SetActive(false);
 
+            BuildPhaseCard(root);
             BuildInventoryOverlay(root);
             BuildAccountOverlay(root);
+            BuildJourneyOverlay(root);
             BuildPauseOverlay(root);
+        }
+
+        private void BuildPhaseCard(RectTransform parent)
+        {
+            RectTransform card = Panel("PhaseCard", parent, _panelStrong);
+            Anchor(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 150f), new Vector2(680f, 104f));
+            _phaseCard = card.gameObject;
+            _phaseCardTitle = Label("PhaseTitle", card, "", 26, FontStyle.Bold, _accent, TextAnchor.MiddleCenter);
+            Place(_phaseCardTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(640f, 38f));
+            _phaseCardSubtitle = Label("PhaseSubtitle", card, "", 16, FontStyle.Normal, _textMain, TextAnchor.MiddleCenter);
+            Place(_phaseCardSubtitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -56f), new Vector2(640f, 34f));
+            _phaseCard.SetActive(false);
+        }
+
+        private void BuildJourneyOverlay(RectTransform parent)
+        {
+            RectTransform panel = Panel("JourneyOverlay", parent, _panelStrong);
+            Anchor(panel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620f, 400f));
+            _journeyOverlay = panel.gameObject;
+
+            Text title = Label("Title", panel, "START YOUR JOURNEY", 28, FontStyle.Bold, _accent, TextAnchor.MiddleCenter);
+            Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(560f, 40f));
+
+            _journeySubtitle = Label("Subtitle", panel, "", 15, FontStyle.Bold, _textMuted, TextAnchor.MiddleCenter);
+            Place(_journeySubtitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -66f), new Vector2(560f, 34f));
+
+            Button bike = CreateButton("PickBike", panel, "BIKE — HIMALAYAN 450", _accent, () => ChooseJourney("bike"), _accentText);
+            Place(bike.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0f, -124f), new Vector2(400f, 56f));
+
+            Button car = CreateButton("PickCar", panel, "CAR — HIMALAYAN CAB", _panel, () => ChooseJourney("car"), _textMain);
+            Place(car.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0f, -190f), new Vector2(400f, 56f));
+
+            Button trek = CreateButton("PickTrek", panel, "TREK ONLY — ON FOOT", _panel, () => ChooseJourney("trek"), _textMain);
+            Place(trek.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0f, -256f), new Vector2(400f, 56f));
+
+            Text hint = Label("Hint", panel, "The road ends at Nayapul Trailhead. After that you walk to the mountain village.", 13, FontStyle.Normal, _textMuted, TextAnchor.MiddleCenter);
+            Place(hint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 18f), new Vector2(560f, 28f));
+
+            _journeyOverlay.SetActive(false);
         }
 
         private void BuildInventoryOverlay(RectTransform parent)
@@ -887,15 +1042,40 @@ namespace NepalTrek.UI.Screens
                 {
                     float wx = ((float)x / (sz - 1)) * _terrain.TerrainWidth;
                     float h = _terrain.SampleGroundHeight(wx, wz) / 160f;
+                    bool onRoad = _terrain.IsOnRoad(wx, wz);
                     bool onTrail = _terrain.DistanceToTrail(wx, wz) < 8f;
-                    Color c = onTrail
-                        ? trail
-                        : Color.Lerp(new Color(0.14f, 0.24f, 0.16f), new Color(0.72f, 0.76f, 0.80f), h);
+                    Color c = onRoad
+                        ? new Color(0.72f, 0.70f, 0.66f)
+                        : (onTrail
+                            ? trail
+                            : Color.Lerp(new Color(0.14f, 0.24f, 0.16f), new Color(0.72f, 0.76f, 0.80f), h));
                     tex.SetPixel(x, y, c);
                 }
             }
             tex.Apply();
             return tex;
+        }
+
+        private static Sprite _arrowSprite;
+
+        private static Sprite GetArrowSprite()
+        {
+            if (_arrowSprite != null) return _arrowSprite;
+            const int sz = 32;
+            var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
+            for (int y = 0; y < sz; y++)
+            {
+                for (int x = 0; x < sz; x++)
+                {
+                    float nx = Mathf.Abs((x + 0.5f) / sz - 0.5f) * 2f;
+                    float ny = (y + 0.5f) / sz;
+                    bool inside = nx <= (1f - ny);
+                    tex.SetPixel(x, y, inside ? Color.white : new Color(0f, 0f, 0f, 0f));
+                }
+            }
+            tex.Apply();
+            _arrowSprite = Sprite.Create(tex, new Rect(0f, 0f, sz, sz), new Vector2(0.5f, 0.5f));
+            return _arrowSprite;
         }
 
         private static string GetCardinal(float yaw)

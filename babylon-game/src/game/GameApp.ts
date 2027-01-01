@@ -2,7 +2,8 @@ import { AbstractEngine, Engine, Scene, Vector3, WebGPUEngine } from '@babylonjs
 import { BusMusicPlayer } from '../audio/BusMusicPlayer';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
-import type { ItineraryStop, NepalRoute } from '../data/nepalRoutes';
+import { NEPAL_ROUTES, type ItineraryStop, type NepalRoute } from '../data/nepalRoutes';
+import { JOURNEY_PLACES, JourneySystem, type JourneyVehicleChoice } from '../gameplay/JourneySystem';
 import { MissionSystem } from '../gameplay/MissionSystem';
 import { PlayerController } from '../player/PlayerController';
 import { PlayerDataService } from '../services/PlayerDataService';
@@ -15,6 +16,8 @@ import { BusController } from '../vehicles/BusController';
 import { MotorcycleController } from '../vehicles/MotorcycleController';
 import { altitudeAtY, heightAt } from '../world/heightmap';
 import { HimalayanWorld } from '../world/HimalayanWorld';
+import { HERITAGE_SITES } from '../world/KathmanduHeritage';
+import { RealCity } from '../world/RealCity';
 import { RealRoadCorridor } from '../world/RealRoadCorridor';
 import { TrafficSystem } from '../world/TrafficSystem';
 
@@ -40,7 +43,31 @@ export class GameApp {
   private missions!: MissionSystem;
   private cameraRig!: ThirdPersonCamera;
   private menu!: MainMenu;
+  private journey = new JourneySystem();
+  private journeyOverlayEl = document.getElementById('journey-overlay')!;
   private controls!: MobileControls;
+
+  // Kathmandu Valley free-roam exploration (heritage sites discovered in this browser)
+  private discovered = new Set<string>();
+  private readonly discoveredKey = 'nta_discovered_sites';
+  private discoveryCardEl = document.getElementById('discovery-card')!;
+  private discoveryNameEl = document.getElementById('discovery-name')!;
+  private discoveryNepaliEl = document.getElementById('discovery-nepali')!;
+  private discoveryInfoEl = document.getElementById('discovery-info')!;
+  private discoveryTimer = 0;
+  private explorerOverlayEl = document.getElementById('explorer-overlay')!;
+  private explorerListEl = document.getElementById('explorer-list')!;
+  private explorerProgressEl = document.getElementById('explorer-progress')!;
+  private explorerCountEl = document.getElementById('explorer-count')!;
+
+  // Hyperhoods-style city mode: real streets from OpenStreetMap around Kathmandu.
+  private city!: RealCity;
+  private cityActive = false;
+  private cityToken = 0;
+  private cityLoaderEl = document.getElementById('city-loader')!;
+  private cityLoaderTitleEl = document.getElementById('city-loader-title')!;
+  private cityLoaderFillEl = document.getElementById('city-loader-fill')!;
+  private cityLoaderPctEl = document.getElementById('city-loader-pct')!;
   private nepalMap!: NepalWorldMap;
   private liveGps!: LiveNavigationMap;
 
@@ -69,6 +96,7 @@ export class GameApp {
 
     this.scene = new Scene(this.engine);
     this.world = new HimalayanWorld(this.scene);
+    this.city = new RealCity(this.scene);
     this.roadCorridor = new RealRoadCorridor(this.scene, (m) => this.world.addShadowCaster(m));
     this.traffic = new TrafficSystem(this.scene);
     this.player = new PlayerController(this.scene);
@@ -94,10 +122,30 @@ export class GameApp {
     });
 
     this.menu = new MainMenu(
-      () => this.enterMountainValley(),
+      () => this.openJourneySelect(),
       () => this.nepalMap.open(),
+      () => this.enterValleyFreeRoam(),
+      () => void this.enterCityMode(),
     );
     this.menu.setRendererInfo(label);
+
+    // Kathmandu Valley Explorer journal (free roam)
+    document.getElementById('btn-explorer-journal')!.addEventListener('click', () => this.toggleExplorerJournal());
+    document.getElementById('btn-explorer-close')!.addEventListener('click', () => this.toggleExplorerJournal(false));
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(this.discoveredKey) ?? '[]');
+      if (Array.isArray(saved)) {
+        for (const id of saved) if (typeof id === 'string') this.discovered.add(id);
+      }
+    } catch {
+      // Saved progress is optional.
+    }
+    this.renderExplorerJournal();
+
+    // Journey start overlay: bike, bus or trek only.
+    document.getElementById('btn-journey-bike')!.addEventListener('click', () => this.chooseJourney('bike'));
+    document.getElementById('btn-journey-bus')!.addEventListener('click', () => this.chooseJourney('bus'));
+    document.getElementById('btn-journey-trek')!.addEventListener('click', () => this.chooseJourney('trek'));
 
     // Dynamic data from the backend: UI theme, places, missions and rewards.
     void loadGameConfig().then((catalog) => {
@@ -218,8 +266,8 @@ export class GameApp {
       this.applyCloudProfile(res.profile);
       const rewardText = `(+${res.rewardXp} XP, +NPR ${res.rewardNpr.toLocaleString('en-US')})`;
       const msg = this.bus.isMounted()
-        ? `Conductor: "Welcome to ${this.activeDestStop.name}! Please collect your bags from the roof rack!" ${rewardText}`
-        : `DESTINATION REACHED: ${this.activeDestStop.name}! ${rewardText} · Press [M] for next leg!`;
+        ? `Conductor: "Welcome to ${destName}! Please collect your bags from the roof rack!" ${rewardText}`
+        : `DESTINATION REACHED: ${destName}! ${rewardText} · Press [M] for next leg!`;
       this.controls.showToast(msg, 7.0);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Reward not saved.';
@@ -306,6 +354,357 @@ export class GameApp {
     this.controls.showToast(mode === 'FPP' ? 'First-Person View (FPP) — Drag mouse to look around' : 'Third-Person View (TPP)', 2.2);
   }
 
+  // ---------- City Mode: real streets in 3D (Hyperhoods-style) ----------
+
+  /** Turns the real-city layer on or off and keeps the body class in sync. */
+  private setCityMode(active: boolean): void {
+    if (this.cityActive === active) return;
+    this.cityActive = active;
+    if (this.city) this.city.setActive(active);
+    document.body.classList.toggle('city-active', active);
+  }
+
+  private setCityLoader(show: boolean, title: string, pct: number): void {
+    this.cityLoaderEl.classList.toggle('hidden', !show);
+    if (title) this.cityLoaderTitleEl.textContent = title;
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    this.cityLoaderFillEl.style.width = `${clamped}%`;
+    this.cityLoaderPctEl.textContent = `${clamped}%`;
+  }
+
+  /**
+   * City Mode: load real streets and buildings for Thapathali, Kathmandu
+   * (27.70170, 85.32056) from OpenStreetMap and let the player walk / ride there.
+   */
+  private async enterCityMode(): Promise<void> {
+    const token = ++this.cityToken;
+    this.menu.hide();
+    this.journeyOverlayEl.classList.add('hidden');
+    this.explorerOverlayEl.classList.add('hidden');
+    this.journey.reset();
+
+    this.isPlaying = false;
+    this.controls.setPlaying(false);
+    this.activeStartStop = null;
+    this.activeDestStop = null;
+    this.activeTripId = null;
+    this.destinationReached = false;
+    this.halfwayAnnounced = false;
+    this.roadCorridor.deactivate();
+    this.traffic.setActive(false);
+    this.busMusic.pause();
+    this.busDeckEl.classList.add('hidden');
+    this.liveGps.hide();
+    this.world.setValleyVisible(false);
+    this.bus.setMounted(false);
+    this.bus.setVisible(false);
+    this.bike.setMounted(false);
+    this.bike.setVisible(false);
+    this.player.root.parent = null;
+
+    this.setCityMode(true);
+    this.setCityLoader(true, 'Building Kathmandu…', 0);
+
+    try {
+      const result = await this.city.build(27.7017, 85.32056, 320, (pct, label) => {
+        if (token !== this.cityToken) return;
+        this.setCityLoader(true, `Building ${label}…`, pct);
+      });
+      if (token !== this.cityToken) return;
+
+      const sp = this.city.getSpawnPoint();
+      this.player.root.parent = null;
+      this.player.root.position.set(sp.x, 0, sp.z);
+      this.player.root.rotation.y = sp.yaw;
+      this.bike.root.position.set(sp.x + 4, 0, sp.z + 2);
+      this.bike.root.rotation.y = 0;
+      this.bike.setVisible(true);
+
+      this.isPlaying = true;
+      this.controls.setPlaying(true);
+      this.cameraRig.snapBehind(this.player.root.position, sp.yaw, 9.0, 1.22);
+      this.setCityLoader(false, '', 0);
+      const src = result.source === 'map' ? 'real map' : 'offline streets';
+      this.controls.showToast(
+        `Real Kathmandu is ready (${src})! ${result.roads} streets and ${result.buildings} buildings around ${result.place}. Walk or press [E] near the bike to ride.`,
+        6.0,
+      );
+    } catch {
+      if (token !== this.cityToken) return;
+      this.setCityLoader(false, '', 0);
+      this.controls.showToast('Could not build the city map. Check your internet connection and try again.', 5.0);
+    }
+  }
+
+  // ---------- Kathmandu Valley free roam (Gauley-style exploration) ----------
+
+  /** Free roam in the Himalayan valley. Walk to heritage sites to discover them. */
+  private enterValleyFreeRoam(): void {
+    this.cityToken++;
+    this.setCityMode(false);
+    this.setCityLoader(false, '', 0);
+    this.journey.reset();
+    this.journeyOverlayEl.classList.add('hidden');
+    this.activeStartStop = null;
+    this.activeDestStop = null;
+    this.activeTripId = null;
+    this.destinationReached = false;
+    this.halfwayAnnounced = false;
+
+    this.roadCorridor.deactivate();
+    this.traffic.setActive(false);
+    this.busMusic.pause();
+    this.busDeckEl.classList.add('hidden');
+    this.liveGps.hide();
+    this.world.setValleyVisible(true);
+
+    this.bus.setMounted(false);
+    this.bus.setVisible(false);
+    this.bike.setMounted(false);
+    this.bike.setVisible(true);
+    const bx = GAME_CONFIG.bikeSpawnPoint.x;
+    const bz = GAME_CONFIG.bikeSpawnPoint.z;
+    this.bike.root.position.set(bx, heightAt(bx, bz), bz);
+    this.bike.root.rotation.y = 0;
+
+    // Start in the open field north of the village, facing Durbar Square pagoda.
+    const vc = GAME_CONFIG.villageCenter;
+    const sx = vc.x - 2;
+    const sz = vc.z + 36;
+    this.player.root.parent = null;
+    this.player.root.position.set(sx, heightAt(sx, sz), sz);
+    this.player.root.rotation.y = Math.PI;
+
+    this.isPlaying = true;
+    this.controls.setPlaying(true);
+    this.cameraRig.snapBehind(this.player.root.position, Math.PI, 9.5, 1.22);
+    this.controls.showToast(
+      `Explore Kathmandu Valley! Walk to a golden lantern to discover a heritage site. (${this.discovered.size}/${HERITAGE_SITES.length} found)`,
+      5.5,
+    );
+  }
+
+  private toggleExplorerJournal(force?: boolean): void {
+    const show = force ?? this.explorerOverlayEl.classList.contains('hidden');
+    if (show) this.renderExplorerJournal();
+    this.explorerOverlayEl.classList.toggle('hidden', !show);
+  }
+
+  private renderExplorerJournal(): void {
+    const total = HERITAGE_SITES.length;
+    const found = HERITAGE_SITES.filter((s) => this.discovered.has(s.id)).length;
+    this.explorerProgressEl.textContent = `${found} of ${total} heritage sites discovered`;
+    this.explorerCountEl.textContent = `${found}/${total}`;
+    this.explorerListEl.innerHTML = '';
+    for (const site of HERITAGE_SITES) {
+      const known = this.discovered.has(site.id);
+      const item = document.createElement('div');
+      item.className = known ? 'explorer-item found' : 'explorer-item';
+      const badge = document.createElement('span');
+      badge.className = 'explorer-item-badge';
+      badge.textContent = known ? '✓' : '?';
+      const body = document.createElement('div');
+      body.className = 'explorer-item-body';
+      const title = document.createElement('div');
+      title.className = 'explorer-item-title';
+      title.textContent = known ? site.name : 'Undiscovered site';
+      const sub = document.createElement('div');
+      sub.className = 'explorer-item-sub';
+      sub.textContent = known
+        ? `${site.nepali} — ${site.info}`
+        : 'Walk near this place in the valley to discover it.';
+      body.append(title, sub);
+      item.append(badge, body);
+      this.explorerListEl.append(item);
+    }
+  }
+
+  private updateHeritageDiscovery(pos: Vector3): void {
+    for (const site of HERITAGE_SITES) {
+      if (this.discovered.has(site.id)) continue;
+      if (Math.hypot(pos.x - site.x, pos.z - site.z) > site.radius) continue;
+
+      this.discovered.add(site.id);
+      try {
+        localStorage.setItem(this.discoveredKey, JSON.stringify([...this.discovered]));
+      } catch {
+        // Saved progress is optional.
+      }
+      this.renderExplorerJournal();
+
+      this.discoveryNameEl.textContent = site.name;
+      this.discoveryNepaliEl.textContent = site.nepali;
+      this.discoveryInfoEl.textContent = site.info;
+      this.discoveryCardEl.classList.remove('hidden');
+      this.discoveryTimer = 6;
+      this.controls.showToast(`Heritage discovered: ${site.name}!`, 4.0);
+    }
+  }
+
+  // ---------- journey phases (start -> vehicle -> trek -> arrival) ----------
+
+  /** The main menu PLAY button opens the journey start overlay. */
+  private openJourneySelect(): void {
+    this.cityToken++;
+    this.setCityMode(false);
+    this.setCityLoader(false, '', 0);
+    this.isPlaying = false;
+    this.controls.setPlaying(false);
+    this.journey.reset();
+    this.journeyOverlayEl.classList.remove('hidden');
+  }
+
+  /** The player picked a bike, a bus or "trek only" in the journey overlay. */
+  private chooseJourney(choice: JourneyVehicleChoice): void {
+    this.journeyOverlayEl.classList.add('hidden');
+
+    if (choice === 'trek') {
+      // Trek only: no vehicle. Walk from Kathmandu (Thamel) to Ghandruk Village.
+      this.journey.beginTrek('trek');
+      this.enterValleyTrekLeg(JOURNEY_PLACES.start);
+      this.controls.showPhaseCard(
+        'PHASE 3 OF 4 · TREKKING',
+        'No vehicle this time. Walk to Ghandruk Village at your own pace.',
+        4.5,
+      );
+      return;
+    }
+
+    this.journey.beginVehicle(choice);
+    this.startVehicleLeg(choice);
+  }
+
+  /** Phase 2: vehicle road trip from Kathmandu (Thamel) to Nayapul Trailhead. */
+  private startVehicleLeg(choice: 'bike' | 'bus'): void {
+    const baseRoute = NEPAL_ROUTES[0];
+    const startStop: ItineraryStop = {
+      day: 1,
+      name: JOURNEY_PLACES.start,
+      lat: 27.7172,
+      lon: 85.324,
+      elevationMeters: 1400,
+      mode: 'Motorcycle',
+      distanceKm: 0,
+      durationHours: 'Start',
+      highlights: 'Start of the journey at Kathmandu (Thamel).',
+    };
+    const trailheadStop: ItineraryStop = {
+      day: 2,
+      name: JOURNEY_PLACES.trailhead,
+      lat: 28.3489,
+      lon: 83.7438,
+      elevationMeters: 1540,
+      mode: 'Motorcycle',
+      distanceKm: 200,
+      durationHours: 'Road end',
+      highlights: 'The road ends here. Park the vehicle and continue on foot.',
+    };
+    const journeyRoute: NepalRoute = {
+      ...baseRoute,
+      id: 'journey-kathmandu-nayapul',
+      title: 'Journey · Kathmandu to Nayapul Trailhead',
+      summary: 'Ride from Kathmandu (Thamel) to Nayapul Trailhead. The road ends there.',
+      stops: [startStop, trailheadStop],
+    };
+    this.startRealRoadTrip(journeyRoute, startStop, trailheadStop, choice);
+    this.controls.showPhaseCard(
+      'PHASE 2 OF 4 · VEHICLE',
+      choice === 'bike'
+        ? 'Ride the Himalayan 450 to Nayapul Trailhead. The road ends there.'
+        : 'Guruji drives the tourist bus to Nayapul Trailhead. The road ends there.',
+      4.5,
+    );
+  }
+
+  private journeyVillageStop(): ItineraryStop {
+    return {
+      day: 3,
+      name: JOURNEY_PLACES.village,
+      lat: 28.3767,
+      lon: 83.8092,
+      elevationMeters: 1940,
+      mode: 'Trek',
+      distanceKm: 0,
+      durationHours: '',
+      highlights: 'Ghandruk Gurung village.',
+    };
+  }
+
+  /** A walkable start point in the valley, south of Ghandruk village (the trailhead). */
+  private journeyTrailheadValleyPoint(): { x: number; z: number } {
+    return { x: GAME_CONFIG.villageCenter.x + 2, z: GAME_CONFIG.villageCenter.z + 68 };
+  }
+
+  /** The vehicle leg ended at the road end. Switch to the valley and start the trek phase. */
+  private onRoadTripArrived(): void {
+    if (this.journey.phase !== 'vehicle') {
+      // Normal trip from the Nepal map (not a journey): keep the old behaviour.
+      const vehType = this.bus.isMounted() ? 'bus' : this.bike.isMounted() ? 'bike' : 'trek';
+      void this.finishServerTrip(vehType);
+      return;
+    }
+
+    const vehType = this.bus.isMounted() ? 'bus' : this.bike.isMounted() ? 'bike' : 'trek';
+    void this.finishServerTrip(vehType);
+    this.controls.showPhaseCard(
+      'PHASE 2 DONE · ROAD ENDS AT NAYAPUL TRAILHEAD',
+      'Park the vehicle here. From this point the journey goes on foot to Ghandruk Village.',
+      4.5,
+    );
+    this.journey.beginTrek();
+    this.enterValleyTrekLeg(JOURNEY_PLACES.trailhead);
+  }
+
+  /** Phase 3: walk on foot in the valley. The vehicle stays parked at the trailhead. */
+  private enterValleyTrekLeg(fromPlace: string): void {
+    this.cityToken++;
+    this.setCityMode(false);
+    this.setCityLoader(false, '', 0);
+    this.activeStartStop = null;
+    this.activeDestStop = this.journeyVillageStop();
+    this.activeTripId = null;
+    this.destinationReached = false;
+    this.halfwayAnnounced = false;
+
+    this.roadCorridor.deactivate();
+    this.traffic.setActive(false);
+    this.busMusic.pause();
+    this.busDeckEl.classList.add('hidden');
+    this.liveGps.hide();
+    this.world.setValleyVisible(true);
+
+    this.bus.setMounted(false);
+    this.bus.setVisible(false);
+    this.bike.setMounted(false);
+    this.bike.setVisible(false); // the vehicle stays parked at Nayapul Trailhead
+
+    const start = this.journeyTrailheadValleyPoint();
+    this.player.root.parent = null;
+    this.player.root.position.set(start.x, heightAt(start.x, start.z), start.z);
+    this.player.root.rotation.y = Math.PI; // face the village to the north
+
+    this.isPlaying = true;
+    this.controls.setPlaying(true);
+    this.cameraRig.snapBehind(this.player.root.position, Math.PI, 9.0, 1.22);
+    this.controls.showToast('Nayapul Trailhead. The road ends here — trek north to Ghandruk Village.', 4.5);
+    void this.beginServerTrip(fromPlace);
+  }
+
+  /** Phase 4: arrived in Ghandruk Village. Trip reward is saved on the server; free roam opens. */
+  private onJourneyArrived(): void {
+    this.controls.showPhaseCard(
+      'PHASE 4 OF 4 · ARRIVED IN GHANDRUK VILLAGE',
+      'Journey complete. Your trip reward is saved on the server. Free exploration is open.',
+      5,
+    );
+    // Free roam: bring the bike back to the village so the valley can be explored again.
+    const bx = GAME_CONFIG.bikeSpawnPoint.x;
+    const bz = GAME_CONFIG.bikeSpawnPoint.z;
+    this.bike.root.position.set(bx, heightAt(bx, bz), bz);
+    this.bike.root.rotation.y = 0;
+    this.bike.setVisible(true);
+  }
+
   /**
    * Starts a real 3D road trip from Kathmandu (or selected stop) toward the next destination:
    * Spawns you ON FOOT at the 3D Kathmandu Departure Plaza with BOTH the Realistic Bus and Realistic Bike
@@ -322,6 +721,9 @@ export class GameApp {
     this.bus.setDestinationSign(`${shortStart} — ${shortDest}`);
 
     this.menu.hide();
+    this.cityToken++;
+    this.setCityMode(false);
+    this.setCityLoader(false, '', 0);
     this.world.setValleyVisible(false);
     this.roadCorridor.activate(startStop.lat, startStop.lon, destStop.lat, destStop.lon, destStop.name.split('—')[0].trim());
     this.traffic.setActive(true);
@@ -330,8 +732,10 @@ export class GameApp {
     // Dismount both vehicles cleanly and park them at Kathmandu Departure Bays!
     this.bus.setMounted(false);
     this.bike.setMounted(false);
-    this.bus.setVisible(true);
-    this.bike.setVisible(true);
+    // In a journey only the picked vehicle is there. Normal map trips show both.
+    const journeyVehicle = this.journey.phase === 'vehicle' ? this.journey.vehicle : null;
+    this.bus.setVisible(journeyVehicle === null || journeyVehicle === 'bus');
+    this.bike.setVisible(journeyVehicle === null || journeyVehicle === 'bike');
 
     // Bus parked in Bay #1 (Right), Bike parked in Bay #2 (Left), Player starts on foot right between them!
     this.bus.root.position.set(6.5, 0, 12);
@@ -359,6 +763,7 @@ export class GameApp {
 
   private boardBus(): void {
     if (!this.roadCorridor.isActive()) return;
+    if (this.journey.phase === 'vehicle' && this.journey.vehicle !== 'bus') return;
     if (this.bike.isMounted()) this.bike.setMounted(false);
 
     this.bus.setVisible(true);
@@ -378,6 +783,11 @@ export class GameApp {
   }
 
   private mountBike(): void {
+    if (this.journey.phase === 'vehicle' && this.journey.vehicle !== 'bike') return;
+    if (this.journey.phase === 'trek') {
+      this.controls.showToast('The vehicle stays parked at the trailhead. Continue on foot to Ghandruk Village.', 3.5);
+      return;
+    }
     if (this.bus.isMounted()) this.bus.setMounted(false);
 
     this.bike.setVisible(true);
@@ -411,38 +821,16 @@ export class GameApp {
     }
   }
 
-  private enterMountainValley(): void {
-    this.activeStartStop = null;
-    this.activeDestStop = null;
-    this.activeTripId = null;
-    this.roadCorridor.deactivate();
-    this.traffic.setActive(false);
-    this.busMusic.pause();
-    this.busDeckEl.classList.add('hidden');
-    this.liveGps.hide();
-    this.world.setValleyVisible(true);
-
-    this.bus.setMounted(false);
-    this.bus.setVisible(false);
-    this.bike.setMounted(false);
-    this.bike.setVisible(true);
-    const bx = GAME_CONFIG.bikeSpawnPoint.x;
-    const bz = GAME_CONFIG.bikeSpawnPoint.z;
-    this.bike.root.position.set(bx, heightAt(bx, bz), bz);
-
-    const sx = GAME_CONFIG.spawnPoint.x;
-    const sz = GAME_CONFIG.spawnPoint.z;
-    this.player.root.parent = null;
-    this.player.root.position.set(sx, heightAt(sx, sz), sz);
-
-    this.isPlaying = true;
-    this.controls.setPlaying(true);
-    this.cameraRig.snapBehind(this.player.root.position, 0, 9.5, 1.22);
-    this.controls.showToast('Press [M] to open the Real Nepal Map & start a Kathmandu Bus/Bike road trip!', 4.5);
-  }
-
   private openMenu(): void {
     this.isPlaying = false;
+    if (this.cityActive) {
+      // Leave city mode and show the valley again behind the main menu.
+      this.cityToken++;
+      this.setCityMode(false);
+      this.setCityLoader(false, '', 0);
+      this.world.setValleyVisible(true);
+      this.bike.setVisible(true);
+    }
     this.cameraRig.setMenuMode(true);
     this.controls.setPlaying(false);
     this.menu.show();
@@ -452,13 +840,19 @@ export class GameApp {
     const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000);
     this.elapsed += dt;
 
+    if (this.discoveryTimer > 0) {
+      this.discoveryTimer -= dt;
+      if (this.discoveryTimer <= 0) this.discoveryCardEl.classList.add('hidden');
+    }
+
     if (this.controls.consumeMapToggle()) {
       if (this.nepalMap.isVisible()) this.nepalMap.close();
       else this.nepalMap.open();
     }
 
     const isRoadTrip = this.roadCorridor.isActive();
-    const groundSampler = isRoadTrip ? () => 0 : heightAt;
+    const flatGround = isRoadTrip || this.cityActive;
+    const groundSampler = flatGround ? () => 0 : heightAt;
     let speedRatio = 0;
     let focusPos = this.player.root.position;
     let prompt = '';
@@ -473,8 +867,10 @@ export class GameApp {
 
       const moveInput = this.controls.readInput();
       const onFoot = !this.bus.isMounted() && !this.bike.isMounted();
-      const nearBus = isRoadTrip && onFoot && this.bus.distanceTo(this.player.root.position) < 6.5;
-      const nearBike = onFoot && this.bike.distanceTo(this.player.root.position) < 4.5;
+      const busAllowed = this.journey.phase !== 'vehicle' || this.journey.vehicle === 'bus';
+      const bikeAllowed = this.journey.phase !== 'trek';
+      const nearBus = isRoadTrip && onFoot && busAllowed && this.bus.distanceTo(this.player.root.position) < 6.5;
+      const nearBike = onFoot && bikeAllowed && this.bike.distanceTo(this.player.root.position) < 4.5;
       canRideToggle = !onFoot || nearBus || nearBike;
 
       if (this.controls.consumeInteract() && canRideToggle) {
@@ -483,7 +879,7 @@ export class GameApp {
         else if (nearBike) this.mountBike();
       }
 
-      const bikeTelemetry = this.bike.update(dt, moveInput.y, moveInput.x, isRoadTrip ? groundSampler : undefined);
+      const bikeTelemetry = this.bike.update(dt, moveInput.y, moveInput.x, flatGround ? groundSampler : undefined);
       // Driver (Guruji) drives the bus AUTOMATICALLY — player relaxes as passenger!
       const busTelemetry = this.bus.updateAutoDrive(dt, (z) => this.roadCorridor.roadCenterX(z), this.roadCorridor.destinationZ);
       const activeTelemetry = this.bus.isMounted() ? busTelemetry : bikeTelemetry;
@@ -505,13 +901,15 @@ export class GameApp {
         if (canSprint && isMoving) this.stamina = Math.max(0, this.stamina - dt * 16);
         else this.stamina = Math.min(100, this.stamina + dt * (isMoving ? 6 : 16));
 
-        this.player.update(dt, { ...moveInput, sprint: canSprint }, this.cameraRig.getForwardDirection(), isRoadTrip ? groundSampler : undefined);
+        this.player.update(dt, { ...moveInput, sprint: canSprint }, this.cameraRig.getForwardDirection(), flatGround ? groundSampler : undefined);
         focusPos = this.player.root.position;
         speedRatio = canSprint && isMoving ? 0.55 : 0;
 
         if (nearBus) prompt = '[E] Board Nepal Tourist Bus';
         else if (nearBike) prompt = '[E] Ride Himalayan 450 Motorcycle';
       }
+
+      if (!isRoadTrip && !this.cityActive) this.updateHeritageDiscovery(focusPos);
 
       if (isRoadTrip && this.activeStartStop && this.activeDestStop) {
         const gps = this.roadCorridor.worldToTripGps(focusPos.x, focusPos.z);
@@ -530,8 +928,7 @@ export class GameApp {
         }
         if (!this.destinationReached && distDest < 18) {
           this.destinationReached = true;
-          const vehType = this.bus.isMounted() ? 'bus' : this.bike.isMounted() ? 'bike' : 'trek';
-          void this.finishServerTrip(vehType);
+          this.onRoadTripArrived();
         }
 
         const curAlt = Math.round(
@@ -544,6 +941,7 @@ export class GameApp {
           level: this.missions.level,
           npr: this.missions.npr,
           headingDeg: this.cameraRig.getHeadingDegrees(),
+          missionKicker: this.journey.phase === 'vehicle' ? JourneySystem.kicker('vehicle') : 'CURRENT ADVENTURE',
           missionTitle: this.destinationReached
             ? `Arrived at ${this.activeDestStop.name.split('—')[0].trim()}!`
             : `Drive to ${this.activeDestStop.name.split('—')[0].trim()}`,
@@ -552,6 +950,55 @@ export class GameApp {
           playerZ: focusPos.z,
           missionX: null,
           missionZ: null,
+          fps: this.engine.getFps(),
+          prompt,
+          canRideToggle,
+          bike: activeTelemetry,
+        });
+      } else if (this.cityActive) {
+        // City Mode HUD: real streets of Kathmandu.
+        this.controls.updateHud(dt, {
+          altitudeMeters: 1350,
+          stamina: this.stamina,
+          level: this.missions.level,
+          npr: this.missions.npr,
+          headingDeg: this.cameraRig.getHeadingDegrees(),
+          missionKicker: 'CITY MODE · REAL MAP · THAPATHALI, KATHMANDU',
+          missionTitle: 'Walk or ride the real streets',
+          missionDistMeters: null,
+          playerX: focusPos.x,
+          playerZ: focusPos.z,
+          missionX: null,
+          missionZ: null,
+          fps: this.engine.getFps(),
+          prompt,
+          canRideToggle,
+          bike: activeTelemetry,
+        });
+      } else if (this.journey.phase === 'trek' || this.journey.phase === 'arrival') {
+        // Journey on foot: walk from Nayapul Trailhead to Ghandruk Village.
+        const village = GAME_CONFIG.villageCenter;
+        const target = new Vector3(village.x, heightAt(village.x, village.z), village.z);
+        const dist = Vector3.Distance(focusPos, target);
+        if (this.journey.phase === 'trek' && dist < 14) {
+          this.journey.complete();
+          void this.finishServerTrip('trek');
+          this.onJourneyArrived();
+        }
+        const arrived = this.journey.phase === 'arrival';
+        this.controls.updateHud(dt, {
+          altitudeMeters: altitudeAtY(focusPos.y),
+          stamina: this.stamina,
+          level: this.missions.level,
+          npr: this.missions.npr,
+          headingDeg: this.cameraRig.getHeadingDegrees(),
+          missionKicker: JourneySystem.kicker(this.journey.phase),
+          missionTitle: arrived ? 'Arrived at Ghandruk Village' : 'Trek to Ghandruk Village',
+          missionDistMeters: arrived ? 0 : dist,
+          playerX: focusPos.x,
+          playerZ: focusPos.z,
+          missionX: village.x,
+          missionZ: village.z,
           fps: this.engine.getFps(),
           prompt,
           canRideToggle,

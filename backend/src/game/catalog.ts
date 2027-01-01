@@ -12,22 +12,24 @@ export interface CatalogProvider {
  */
 export const DEFAULT_UI: UiConfig = {
   title: 'NEPAL TREK ADVENTURE',
-  tagline: 'Explore Nepal. Ride the Himalayas. Trek Together.',
-  playLabel: 'PLAY — ENTER HIMALAYAN VALLEY',
-  accent: '#f2a900',
-  accentText: '#101214',
-  panel: 'rgba(12, 15, 18, 0.78)',
-  panelBorder: 'rgba(255, 255, 255, 0.16)',
-  text: '#f4f5f6',
-  textMuted: '#a9b0b8',
-  danger: '#d64541',
-  success: '#5ec46a',
+  tagline: 'Explore the vibrant magic of Nepal. Ride, trek and discover.',
+  playLabel: 'PLAY — START YOUR JOURNEY',
+  // Warm Nepali heritage palette (marigold, deep maroon, cream), like Gauley.
+  accent: '#e0a526',
+  accentText: '#1a0f08',
+  panel: 'rgba(22, 12, 10, 0.80)',
+  panelBorder: 'rgba(240, 200, 120, 0.24)',
+  text: '#f8efe0',
+  textMuted: '#cdbb9f',
+  danger: '#cf4a3a',
+  success: '#77b06a',
   fontFamily: "'Bahnschrift', 'Segoe UI', system-ui, sans-serif",
 };
 
 export const DEFAULT_VEHICLES = [
   { id: 'bike', label: 'Himalayan 450 Bike', maxSpeedKmh: 85 },
   { id: 'bus', label: 'Nepal Tourist Bus', maxSpeedKmh: 72 },
+  { id: 'car', label: 'Himalayan Cab', maxSpeedKmh: 70 },
 ];
 
 export function staticCatalog(): GameCatalog {

@@ -45,9 +45,19 @@ export class PostgresCatalog implements CatalogProvider {
     const catalog: GameCatalog = { ...base };
 
     try {
-      const placesRes = await this.pool.query(
-        'select name, lat, lon, elevation_meters from places where enabled = true order by sort_order, name',
-      );
+      // The `trek_only` column (road ends before this place) is added by sql/004_journey_phases.sql.
+      const loadPlaces = (withTrekOnly: boolean) =>
+        this.pool.query(
+          'select name, lat, lon, elevation_meters' +
+            (withTrekOnly ? ', trek_only' : '') +
+            ' from places where enabled = true order by sort_order, name',
+        );
+      let placesRes;
+      try {
+        placesRes = await loadPlaces(true);
+      } catch {
+        placesRes = await loadPlaces(false);
+      }
       if (placesRes.rows.length > 0) {
         const places: Record<string, PlaceDef> = {};
         for (const r of placesRes.rows) {
@@ -57,7 +67,12 @@ export class PostgresCatalog implements CatalogProvider {
             lat: Number(r.lat),
             lon: Number(r.lon),
             elevationMeters: Number(r.elevation_meters),
+            trekOnly: Boolean(r.trek_only),
           };
+        }
+        // Places that are not in the table keep their code defaults (for example the trailhead).
+        for (const [name, def] of Object.entries(base.places)) {
+          if (!places[name]) places[name] = def;
         }
         catalog.places = places;
       }
@@ -67,17 +82,23 @@ export class PostgresCatalog implements CatalogProvider {
 
     try {
       // The `client` column (web / unity) is added by sql/003_unity_client_missions.sql.
-      const loadMissions = (withClient: boolean) =>
+      // The `phase` column (vehicle / trek / arrival / any) is added by sql/004_journey_phases.sql.
+      const loadMissions = (withClient: boolean, withPhase: boolean) =>
         this.pool.query(
           'select id, title, reward_xp, reward_npr, target_x, target_z, radius, requires_mounted' +
             (withClient ? ', client' : '') +
+            (withPhase ? ', phase' : '') +
             ' from missions where enabled = true order by sort_order, id',
         );
       let missionsRes;
       try {
-        missionsRes = await loadMissions(true);
+        missionsRes = await loadMissions(true, true);
       } catch {
-        missionsRes = await loadMissions(false);
+        try {
+          missionsRes = await loadMissions(true, false);
+        } catch {
+          missionsRes = await loadMissions(false, false);
+        }
       }
       if (missionsRes.rows.length > 0) {
         const missions: Record<string, MissionDef> = {};
@@ -93,6 +114,7 @@ export class PostgresCatalog implements CatalogProvider {
             radius: Number(r.radius),
             requiresMounted: Boolean(r.requires_mounted),
             client: r.client ? String(r.client) : 'web',
+            phase: r.phase ? String(r.phase) : 'any',
           };
         }
         catalog.missions = missions;

@@ -29,7 +29,9 @@ const startTripSchema = z.object({
 
 const completeTripSchema = z.object({
   toPlace: z.string().min(1).max(120),
-  vehicle: z.enum(['bike', 'bus', 'trek']),
+  vehicle: z.enum(['bike', 'bus', 'trek', 'car']),
+  // 'unity' checks the road end: vehicles cannot reach a trek-only place.
+  client: z.enum(['web', 'unity']).optional(),
 });
 
 const claimMissionSchema = z.object({
@@ -250,10 +252,10 @@ export function createApp(deps: AppDeps): express.Express {
       }
       const parsed = completeTripSchema.safeParse(req.body);
       if (!parsed.success) {
-        fail(res, 400, 'invalid_request', 'toPlace and vehicle (bike, bus or trek) are required.');
+        fail(res, 400, 'invalid_request', 'toPlace and vehicle (bike, car, bus or trek) are required.');
         return;
       }
-      const { toPlace, vehicle } = parsed.data;
+      const { toPlace, vehicle, client } = parsed.data;
       const catalog = await catalogProvider.load();
       if (!catalog.places[toPlace]) {
         fail(res, 400, 'unknown_place', `Unknown destination place: ${toPlace}`);
@@ -280,6 +282,16 @@ export function createApp(deps: AppDeps): express.Express {
         return;
       }
       const to = catalog.places[toPlace];
+      // Unity journeys: the road ends at Nayapul Trailhead. A vehicle cannot enter a trek-only place.
+      if (client === 'unity' && vehicle !== 'trek' && to.trekOnly) {
+        fail(
+          res,
+          400,
+          'vehicle_not_allowed',
+          `Vehicles cannot go past Nayapul Trailhead. Park the vehicle and trek to ${toPlace}.`,
+        );
+        return;
+      }
       const elapsedSeconds = (now() - trip.startedAt) / 1000;
       const requiredSeconds = minTripSeconds(from, to);
       if (elapsedSeconds < requiredSeconds) {
